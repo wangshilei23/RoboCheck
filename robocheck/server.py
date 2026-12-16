@@ -62,6 +62,7 @@ def _is_browser_compatible_mp4(video_path: Path) -> bool:
             ],
             stderr=subprocess.DEVNULL,
             timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         ).decode("utf-8", errors="replace").splitlines()
         lines = [ln.strip().lower() for ln in out if ln.strip()]
         if len(lines) < 2:
@@ -95,6 +96,7 @@ def _pick_native_folder_windows(initial_dir: Optional[str] = None) -> Optional[s
             capture_output=True,
             text=True,
             timeout=120,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         chosen = (proc.stdout or "").strip()
         return chosen if chosen else None
@@ -153,7 +155,12 @@ class VideoTranscodeCache:
                 "-an",
                 str(tmp_mp4),
             ]
-            proc = subprocess.run(cmd, capture_output=True, timeout=300)
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=300,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             if proc.returncode != 0:
                 if tmp_mp4.exists():
                     tmp_mp4.unlink(missing_ok=True)

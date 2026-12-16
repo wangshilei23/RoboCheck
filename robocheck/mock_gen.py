@@ -534,7 +534,12 @@ def render_demo_video(episode: Episode, out_mp4: Path, width: int = 320, height:
         str(out_mp4),
     ]
 
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
     assert proc.stdin is not None
 
     try:

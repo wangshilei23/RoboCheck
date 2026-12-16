@@ -54,7 +54,12 @@ def extract_gray_frames(
         "-",
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=timeout_s)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            timeout=timeout_s,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     except Exception:
         return []
     if proc.returncode != 0 or len(proc.stdout) < _FRAME_BYTES:
