@@ -4,7 +4,7 @@
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-10b981.svg)](https://wangshilei23.github.io/RoboCheck/)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-38bdf8.svg)](pyproject.toml)
 [![Zero-Dep Core](https://img.shields.io/badge/Core-Zero%20Dependencies-0ea5e9.svg)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/Tests-31%20Passed-22c55e.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-33%20Passed-22c55e.svg)](tests/)
 [![Frontend](https://img.shields.io/badge/Web-Three.js%20%2B%20GitHub%20Pages-a855f7.svg)](web/)
 
 **面向具身智能数据采集（UMI / Ego / 机械臂遥操）的本地只读 3D 轨迹批量质检、手眼自动外参标定与视位交叉验证工作台。**
@@ -66,8 +66,15 @@ flowchart LR
 ### 1. 启动本地 3D 与批量质检工作台（推荐）
 
 ```bash
-# 直接启动工作台（打开后可弹窗选择任意本地数据目录，或体验内置样例 / 100 条模拟队列）
+# 方式 A：前台启动（适合临时调试，按 Ctrl+C 退出）
 python -m robocheck serve --port 8790
+
+# 方式 B：后台永久常驻 + 开机自启（关闭终端 / 关机重启后依然在后台无黑框运行）
+python -m robocheck service start --port 8790 --autostart
+
+# 查看后台运行状态 / 彻底停止并取消开机自启
+python -m robocheck service status
+python -m robocheck service stop
 
 # 或启动时直接预扫描指定原始数据目录（默认安全上限 100 条，原目录严格只读）
 python -m robocheck serve /path/to/your/dataset_root --limit 100 --port 8790
@@ -103,7 +110,7 @@ python -m robocheck mock --out web/demos
 | **480 帧**双轨 Horn/Umeyama SE(3) 配准与 ATE/RPE 评估 | **~2.0 ms**（原始 `97.7mm` → 配准后 `6.58mm` RMSE） |
 | 任意 3D 外参 **`AX=XB` 手眼标定**恢复精度（Python & JS 双端一致） | **< 0.01°**（独立于第 0 帧姿态与房间朝向） |
 | **100 条**嵌套目录批量全量质检（24,000 帧 + 逐条原子落盘） | **~1.05 s** |
-| 自动化测试套件（Python 单测 + FFmpeg 视位验证 + HTTP 206 + JS 一致性） | **31 / 31 PASS**（纯 `unittest` 零依赖可跑） |
+| 自动化测试套件（Python 单测 + 后台服务守护 + FFmpeg 视位验证 + HTTP 206 + JS 一致性） | **33 / 33 PASS**（纯 `unittest` 零依赖可跑） |
 
 运行全部测试：
 
@@ -125,7 +132,8 @@ RoboCheck/
 │   ├── batch.py             # 100条安全上限 + 可随时暂停/断点续检队列与原子缓存管理
 │   ├── device_rig.py        # 持久化 3D 设备模型（内置 UMI / Ego 相机 / 自定义网格）与朝向配置
 │   ├── server.py            # ThreadingHTTPServer + 批量 API + FFmpeg 只读转码缓存 + 禁缓存头
-│   ├── cli.py               # 命令行入口：serve / check / mock
+│   ├── service.py           # 跨平台无黑框后台守护与免管理员开机自启（start / stop / status）
+│   ├── cli.py               # 命令行入口：serve / service / check / mock
 │   ├── mock_gen.py          # 纯标准库合成轨迹与同步 H.264 测试视频生成器
 │   └── loaders/             # 多模态目录发现、左右手合并、跨节点视频配对与 TUM/CSV/JSON/HDF5/LeRobot 解析
 ├── web/                     # 零编译纯静态前端（本地托管 & GitHub Pages 同源）
@@ -134,7 +142,7 @@ RoboCheck/
 │   ├── js/                  # diagnostics.js / viewer3d.js / charts.js / batch_ui.js / app.js
 │   └── demos/               # 3 组内置合成演示样例（JSON + 轻量 H.264 MP4）
 ├── docs/assets/             # 纯合成样例展示截图（用于 README）
-├── tests/                   # 31 项单元测试、FFmpeg 视位交叉验证与 HTTP/队列全链路测试
+├── tests/                   # 33 项单元测试、后台守护、FFmpeg 视位交叉验证与 HTTP/队列全链路测试
 ├── .github/workflows/ci.yml # Python 3.9/3.12 + Node JS 一致性 CI & GitHub Pages 自动部署
 └── profile.example.json     # 自定义列名与时间单位映射模板
 ```
