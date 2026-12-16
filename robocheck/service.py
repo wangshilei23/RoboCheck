@@ -66,11 +66,29 @@ def _is_pid_running(pid: int) -> bool:
             return bool(ok and exit_code.value == STILL_ACTIVE)
         finally:
             ctypes.windll.kernel32.CloseHandle(handle)
+    # POSIX: reap exited direct children cleanly & treat Linux zombie ('Z') as not running
+    try:
+        reaped_pid, _ = os.waitpid(pid, os.WNOHANG)
+        if reaped_pid == pid:
+            return False
+    except ChildProcessError:
+        pass
+    except OSError:
+        pass
     try:
         os.kill(pid, 0)
-        return True
     except OSError:
         return False
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if proc_stat.exists():
+        try:
+            text = proc_stat.read_text(encoding="ascii", errors="ignore")
+            rparen = text.rfind(")")
+            if rparen != -1 and text[rparen + 2:rparen + 3] == "Z":
+                return False
+        except OSError:
+            pass
+    return True
 
 
 def _terminate_pid(pid: int, timeout_s: float = 4.0) -> bool:
