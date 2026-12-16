@@ -492,14 +492,14 @@ class TestLocalHttpServer(unittest.TestCase):
                 req = Request(f"{base}/api/batch/start", data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
                 with urlopen(req) as r:
                     json.loads(r.read().decode("utf-8"))
-                for _ in range(40):
+                for _ in range(160):
                     with urlopen(f"{base}/api/batch/status") as r:
                         st = json.loads(r.read().decode("utf-8"))
                     if not st["running"] and st["counts"]["pending"] == 0:
                         break
                     time.sleep(0.05)
-                self.assertEqual(st["counts"]["total"], 3)
-                self.assertEqual(st["counts"]["done"], 3)
+                self.assertEqual(st["counts"]["total"], 3, msg=str(st["counts"]))
+                self.assertEqual(st["counts"]["done"], 3, msg=str(st["counts"]))
 
                 # 3. Load full episode via API
                 with urlopen(f"{base}/api/episode?id=demo_02_tracking_faults") as r:

@@ -125,6 +125,8 @@ class VideoTranscodeCache:
 
         ffmpeg_exe = _find_ffmpeg()
         if not ffmpeg_exe:
+            if source_video.suffix.lower() in (".mp4", ".webm", ".m4v"):
+                return source_video
             raise RuntimeError("该视频需要浏览器兼容转码，但系统未找到 ffmpeg")
 
         st = source_video.stat()
