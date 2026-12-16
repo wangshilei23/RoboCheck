@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "demos": [
+    {
+      "episode_id": "demo_01_normal_pour",
+      "title": "正常抓取倾倒 · Tabletop Pick & Pour",
+      "description": "平稳无异常的 6-DoF 抓取-搬运-倾倒-复位示范轨迹，全程位于工作空间安全包络内，可作为质检基线样例。",
+      "json_file": "demo_01_normal_pour.json",
+      "video_file": "demo_01_normal_pour.mp4",
+      "duration_s": 7.983,
+      "frame_count": 480,
+      "fps_pose": 60.0,
+      "fps_video": 30.0,
+      "has_reference_track": false,
+      "tags": [
+        "baseline",
+        "clean",
+        "6-dof",
+        "tabletop"
+      ]
+    },
+    {
+      "episode_id": "demo_02_tracking_faults",
+      "title": "异常排雷样例 · Tracking Jumps & Workspace Breach",
+      "description": "注入 7 类典型数采故障（14mm定位小毛刺、大跳变、丢包断档、追踪冻结、超臂展/撞桌面、角速度突变、夹爪超程），用于演示自动质检标红与时间轴定位。",
+      "json_file": "demo_02_tracking_faults.json",
+      "video_file": "demo_02_tracking_faults.mp4",
+      "duration_s": 7.983,
+      "frame_count": 469,
+      "fps_pose": 60.0,
+      "fps_video": 30.0,
+      "has_reference_track": false,
+      "tags": [
+        "fault-injection",
+        "tracking-jump",
+        "workspace-breach",
+        "diagnostics"
+      ]
+    },
+    {
+      "episode_id": "demo_03_dual_track",
+      "title": "双轨精度对比 · Visual Tracker vs MoCap GT",
+      "description": "模拟无基站视觉定位与光学动捕真值的双轨对比：自带坐标系偏置、~5mm 基线精度误差及 4.2~5.6s 局部漂移热区。",
+      "json_file": "demo_03_dual_track.json",
+      "video_file": "demo_03_dual_track.mp4",
+      "duration_s": 7.983,
+      "frame_count": 480,
+      "fps_pose": 60.0,
+      "fps_video": 30.0,
+      "has_reference_track": true,
+      "tags": [
+        "dual-track",
+        "umeyama",
+        "ate-rpe",
+        "mocap-eval"
+      ]
+    }
+  ]
+}

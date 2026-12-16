@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local config & secrets
+.env
+.env.*
+!.env.example
+*.local.json
+profile.local.json
+
+# Local runtime cache & user datasets (never commit raw user data)
+.robocheck_cache/
+datasets/
+*.log
+*.tmp
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

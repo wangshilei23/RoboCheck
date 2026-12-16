@@ -1,0 +1,1213 @@
+/**
+ * RoboCheck Workbench Master Controller
+ * Orchestrates dual-arm 3D viewer, dual synchronized videos (with FFmpeg
+ * loading/codec status), telemetry charts, visual-pose verification cards,
+ * live workspace fence sliders, and Batch QA Queue.
+ */
+
+import {
+  DEFAULT_CONFIG,
+  DEFAULT_WORKSPACE,
+  analyzeEpisode,
+  findFrameIndexAt,
+  parseCsvEpisode,
+  parseTumEpisode,
+} from "./diagnostics.js";
+import { TrajectoryViewer3D } from "./viewer3d.js";
+import { TelemetryChart } from "./charts.js";
+import { BatchWorkbench } from "./batch_ui.js";
+
+const RULE_TITLES = {
+  position_jump: "定位瞬移跳变",
+  micro_glitch: "定位小毛刺/微跳变",
+  timestamp_gap: "时间戳断档",
+  timestamp_non_monotonic: "时间戳倒退/重复",
+  tracking_freeze: "追踪冻结卡死",
+  linear_speed_exceeded: "线速度超限",
+  angular_spike: "角速度突变",
+  workspace_reach_exceeded: "超出机械臂工作空间",
+  table_collision: "桌面红线/高度越界",
+  gripper_out_of_range: "夹爪行程超限",
+  tracking_drift: "双轨定位漂移",
+  quaternion_invalid: "四元数异常",
+  invalid_numeric: "数值 NaN/Inf 异常",
+  video_black_frame: "视频黑帧异常",
+  video_frozen: "视频画面卡死冻结",
+};
+
+const state = {
+  viewMode: "inspector", // "batch" | "inspector"
+  serverAvailable: false,
+  activeBatchItemId: null,
+  sourceMode: "demo", // "demo" | "server" | "browser"
+  rigConfig: {
+    model_type: "builtin_umi",
+    custom_model_url: null,
+    custom_model_name: null,
+    ref_image_urls: [],
+    world_up: "z_up",
+    pose_source: "raw",
+    rot_deg: [0, 0, 0],
+    offset_m: [0, 0, 0],
+    scale: 1.0,
+  },
+  demos: [],
+  activeDemoId: null,
+  episode: null,
+  report: null,
+  workspace: { ...DEFAULT_WORKSPACE },
+  config: { ...DEFAULT_CONFIG },
+  playing: false,
+  playbackRate: 1.0,
+  currentT: 0,
+  duration: 0,
+  hasVideoLeft: false,
+  hasVideoRight: false,
+  lastTickMs: 0,
+};
+
+const els = {
+  btnViewBatch: document.getElementById("btnViewBatch"),
+  btnViewInspector: document.getElementById("btnViewInspector"),
+  batchView: document.getElementById("batchView"),
+  inspectorView: document.getElementById("inspectorView"),
+  timelineBar: document.getElementById("timelineBar"),
+  reviewStrip: document.getElementById("reviewStrip"),
+  btnBackBatch: document.getElementById("btnBackBatch"),
+  reviewEpName: document.getElementById("reviewEpName"),
+  demoSwitcher: document.getElementById("demoSwitcher"),
+  verdictPill: document.getElementById("verdictPill"),
+  viewport3d: document.getElementById("viewport3d"),
+  fileInput: document.getElementById("fileInput"),
+  btnExportReport: document.getElementById("btnExportReport"),
+  poseSourceGroup: document.getElementById("poseSourceGroup"),
+  worldUpGroup: document.getElementById("worldUpGroup"),
+  armFilterGroup: document.getElementById("armFilterGroup"),
+  btnOpenRigModal: document.getElementById("btnOpenRigModal"),
+  btnCloseRigModal: document.getElementById("btnCloseRigModal"),
+  rigDrawer: document.getElementById("rigDrawer"),
+  radBuiltinUmi: document.getElementById("radBuiltinUmi"),
+  radBuiltinEgo: document.getElementById("radBuiltinEgo"),
+  radCustomMesh: document.getElementById("radCustomMesh"),
+  inputCustomModel: document.getElementById("inputCustomModel"),
+  customModelName: document.getElementById("customModelName"),
+  refImg0: document.getElementById("refImg0"),
+  refImg1: document.getElementById("refImg1"),
+  inputRefImg0: document.getElementById("inputRefImg0"),
+  inputRefImg1: document.getElementById("inputRefImg1"),
+  btnZeroRot: document.getElementById("btnZeroRot"),
+  slRigRx: document.getElementById("slRigRx"),
+  slRigRy: document.getElementById("slRigRy"),
+  slRigRz: document.getElementById("slRigRz"),
+  slRigScale: document.getElementById("slRigScale"),
+  slRigOx: document.getElementById("slRigOx"),
+  slRigOy: document.getElementById("slRigOy"),
+  slRigOz: document.getElementById("slRigOz"),
+  valRigRx: document.getElementById("valRigRx"),
+  valRigRy: document.getElementById("valRigRy"),
+  valRigRz: document.getElementById("valRigRz"),
+  valRigScale: document.getElementById("valRigScale"),
+  valRigOx: document.getElementById("valRigOx"),
+  valRigOy: document.getElementById("valRigOy"),
+  valRigOz: document.getElementById("valRigOz"),
+  btnSaveRig: document.getElementById("btnSaveRig"),
+  btnResetRig: document.getElementById("btnResetRig"),
+  wrapChkSeparate: document.getElementById("wrapChkSeparate"),
+  chkSeparate: document.getElementById("chkSeparate"),
+  legendRight: document.getElementById("legendRight"),
+  chkFence: document.getElementById("chkFence"),
+  chkAligned: document.getElementById("chkAligned"),
+  chkRef: document.getElementById("chkRef"),
+  chkHeat: document.getElementById("chkHeat"),
+  wrapChkAligned: document.getElementById("wrapChkAligned"),
+  wrapChkRef: document.getElementById("wrapChkRef"),
+  wrapChkHeat: document.getElementById("wrapChkHeat"),
+  hudPosLabel: document.getElementById("hudPosLabel"),
+  hudPos: document.getElementById("hudPos"),
+  hudPosRightRow: document.getElementById("hudPosRightRow"),
+  hudPosRight: document.getElementById("hudPosRight"),
+  hudKin: document.getElementById("hudKin"),
+  hudGripLabel: document.getElementById("hudGripLabel"),
+  hudGrip: document.getElementById("hudGrip"),
+  hudErrRow: document.getElementById("hudErrRow"),
+  hudErr: document.getElementById("hudErr"),
+  videoCardTitle: document.getElementById("videoCardTitle"),
+  videoMeta: document.getElementById("videoMeta"),
+  videoGrid: document.getElementById("videoGrid"),
+  videoSlotLeft: document.getElementById("videoSlotLeft"),
+  videoSlotRight: document.getElementById("videoSlotRight"),
+  videoTagLeft: document.getElementById("videoTagLeft"),
+  video: document.getElementById("videoPlayer"),
+  videoRight: document.getElementById("videoPlayerRight"),
+  videoStatusLeft: document.getElementById("videoStatusLeft"),
+  videoStatusRight: document.getElementById("videoStatusRight"),
+  chartPrimary: document.getElementById("chartPrimary"),
+  chartSecondary: document.getElementById("chartSecondary"),
+  chartHint: document.getElementById("chartHint"),
+  eventCountBadge: document.getElementById("eventCountBadge"),
+  episodeDesc: document.getElementById("episodeDesc"),
+  kpiGrid: document.getElementById("kpiGrid"),
+  dualSummary: document.getElementById("dualSummary"),
+  visualSummary: document.getElementById("visualSummary"),
+  eventsList: document.getElementById("eventsList"),
+  btnResetFence: document.getElementById("btnResetFence"),
+  chkWsEnable: document.getElementById("chkWsEnable"),
+  wsModeHint: document.getElementById("wsModeHint"),
+  slMaxReach: document.getElementById("slMaxReach"),
+  slMinReach: document.getElementById("slMinReach"),
+  slTableZ: document.getElementById("slTableZ"),
+  slMaxVel: document.getElementById("slMaxVel"),
+  slMaxAng: document.getElementById("slMaxAng"),
+  slGripMax: document.getElementById("slGripMax"),
+  slDriftThr: document.getElementById("slDriftThr"),
+  valMaxReach: document.getElementById("valMaxReach"),
+  valMinReach: document.getElementById("valMinReach"),
+  valTableZ: document.getElementById("valTableZ"),
+  valMaxVel: document.getElementById("valMaxVel"),
+  valMaxAng: document.getElementById("valMaxAng"),
+  valGripMax: document.getElementById("valGripMax"),
+  valDriftThr: document.getElementById("valDriftThr"),
+  btnPlay: document.getElementById("btnPlay"),
+  btnPrev: document.getElementById("btnPrev"),
+  btnNext: document.getElementById("btnNext"),
+  speedSelect: document.getElementById("speedSelect"),
+  timeReadout: document.getElementById("timeReadout"),
+  frameReadout: document.getElementById("frameReadout"),
+  scrubberWrap: document.getElementById("scrubberWrap"),
+  scrubberProgress: document.getElementById("scrubberProgress"),
+  scrubberAnomalies: document.getElementById("scrubberAnomalies"),
+  scrubberThumb: document.getElementById("scrubberThumb"),
+  toast: document.getElementById("toast"),
+};
+
+let toastTimer = null;
+function showToast(msg, ms = 2800) {
+  els.toast.textContent = msg;
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    els.toast.hidden = true;
+  }, ms);
+}
+
+const viewer3d = new TrajectoryViewer3D(els.viewport3d, {
+  onSelectEvent: (ev) => {
+    pause();
+    seekTo(ev.t_start);
+    showToast(`已跳转至：${RULE_TITLES[ev.rule] || ev.rule} (${ev.t_start.toFixed(2)}s)`);
+  },
+});
+
+const chartPrimary = new TelemetryChart(els.chartPrimary, {
+  onSeek: (t) => { pause(); seekTo(t); },
+});
+
+const chartSecondary = new TelemetryChart(els.chartSecondary, {
+  onSeek: (t) => { pause(); seekTo(t); },
+});
+
+const batchUI = new BatchWorkbench({
+  onInspectEpisode: (ep, videoUrl, secVideoUrl, batchItem, sourceMode) => {
+    state.activeBatchItemId = batchItem ? batchItem.episode_id : ep.episode_id;
+    state.sourceMode = sourceMode || "server";
+    els.reviewEpName.textContent = batchItem ? batchItem.title : ep.episode_id;
+    setViewMode("inspector", true);
+    loadEpisodeObject(ep, videoUrl, secVideoUrl);
+  },
+  onToast: showToast,
+});
+
+function setViewMode(mode, fromBatch = false) {
+  state.viewMode = mode;
+  const isBatch = mode === "batch";
+  els.btnViewBatch.classList.toggle("active", isBatch);
+  els.btnViewInspector.classList.toggle("active", !isBatch);
+  els.batchView.hidden = !isBatch;
+  els.inspectorView.hidden = isBatch;
+  els.timelineBar.hidden = isBatch;
+
+  if (isBatch) {
+    pause();
+    els.demoSwitcher.hidden = true;
+    els.reviewStrip.hidden = true;
+  } else {
+    if (fromBatch && state.activeBatchItemId) {
+      els.demoSwitcher.hidden = true;
+      els.reviewStrip.hidden = false;
+    } else {
+      state.activeBatchItemId = null;
+      els.demoSwitcher.hidden = false;
+      els.reviewStrip.hidden = true;
+    }
+    requestAnimationFrame(() => {
+      viewer3d.resize();
+      chartPrimary.render();
+      chartSecondary.render();
+    });
+  }
+}
+
+function syncSlidersFromState() {
+  const ws = state.workspace;
+  const cfg = state.config;
+  const wsEnabled = ws.workspace_check_enabled !== false;
+  els.chkWsEnable.checked = wsEnabled;
+  const isEgoMode = state.episode?.device_mode === "ego_camera" || state.episode?.has_gripper === false;
+  els.wsModeHint.textContent = wsEnabled
+    ? "绝对底座围栏检查已开启：拖动滑块实时更新 3D 安全罩并重算告警"
+    : isEgoMode
+      ? "已自动识别为「无夹爪自由空间 Ego 相机」：已关闭机械臂底座围栏与夹爪检测，专注抓跳变、小毛刺、冻结、角速度与视位同步"
+      : "已自动识别为「无固定底座手持设备」：跳过底座臂展/桌面碰撞误报，专注检测跳变、小毛刺、冻结与角速度";
+
+  els.slMaxReach.value = ws.max_reach_m;
+  els.slMinReach.value = ws.min_reach_m;
+  els.slTableZ.value = ws.table_z_m;
+  els.slMaxVel.value = ws.max_linear_speed_mps;
+  els.slMaxAng.value = ws.max_angular_speed_rps;
+  els.slGripMax.value = ws.gripper_max_mm;
+  els.slDriftThr.value = cfg.drift_threshold_mm;
+
+  els.valMaxReach.textContent = `${ws.max_reach_m.toFixed(2)} m`;
+  els.valMinReach.textContent = `${ws.min_reach_m.toFixed(2)} m`;
+  els.valTableZ.textContent = `${ws.table_z_m.toFixed(2)} m`;
+  els.valMaxVel.textContent = `${ws.max_linear_speed_mps.toFixed(2)} m/s`;
+  els.valMaxAng.textContent = `${ws.max_angular_speed_rps.toFixed(1)} rad/s`;
+  els.valGripMax.textContent = `${ws.gripper_max_mm.toFixed(0)} mm`;
+  els.valDriftThr.textContent = `${cfg.drift_threshold_mm.toFixed(1)} mm`;
+}
+
+function configureVideoSlot(videoEl, statusEl, url) {
+  videoEl.pause();
+  if (!url) {
+    videoEl.removeAttribute("src");
+    videoEl.load();
+    videoEl.hidden = true;
+    statusEl.hidden = false;
+    statusEl.textContent = "该路未配对视频（纯 3D 位姿模式正常回放）";
+    return false;
+  }
+
+  videoEl.hidden = false;
+  statusEl.hidden = false;
+  statusEl.textContent = url.startsWith("/api/video")
+    ? "⏳ 正在加载视频（如原编码不兼容将自动 FFmpeg 转码，首次需几秒）..."
+    : "⏳ 正在加载本地视频...";
+
+  videoEl.onloadeddata = () => {
+    statusEl.hidden = true;
+  };
+  videoEl.onerror = () => {
+    statusEl.hidden = false;
+    statusEl.innerHTML =
+      state.sourceMode === "browser"
+        ? "⚠️ 浏览器无法解码该视频编码（多为 mp4v/MJPG）。<br>请回到「批量质检队列」点蓝色 <strong>「📂 选择数据文件夹」</strong> 走本地后端自动 FFmpeg 转码播放！"
+        : "⚠️ 视频加载或转码失败，请确认已启动本地后端且系统已安装 FFmpeg。";
+  };
+  videoEl.src = url;
+  videoEl.currentTime = 0;
+  return true;
+}
+
+function renderVisualSummary(vs) {
+  if (!vs) {
+    els.visualSummary.hidden = true;
+    return;
+  }
+  const parts = Object.values(vs).filter((p) => p && p.available);
+  if (!parts.length) {
+    els.visualSummary.hidden = true;
+    return;
+  }
+  const checked = parts.reduce((s, p) => s + (p.events_cross_checked || 0), 0);
+  const confirmed = parts.reduce((s, p) => s + (p.confirmed_glitches || 0), 0);
+  const matched = parts.reduce((s, p) => s + (p.motion_matches || 0), 0);
+  const pauses = parts.reduce((s, p) => s + (p.static_pauses || 0), 0);
+  els.visualSummary.hidden = false;
+  els.visualSummary.innerHTML =
+    `🎬 <strong>视频 vs VIVE 轨迹交叉验证已完成</strong>（${parts.length} 路视频）<br>` +
+    `局部抽帧比对 <strong>${checked}</strong> 处异常：实锤定位故障 <strong>${confirmed}</strong> · 画面同步运动 <strong>${matched}</strong> · 同步静止停顿 <strong>${pauses}</strong>`;
+}
+
+function recomputeAndRender() {
+  if (!state.episode) return;
+  const report = analyzeEpisode(state.episode, state.workspace, state.config);
+  state.report = report;
+
+  els.verdictPill.textContent = `${report.verdict} · ${report.health_score}`;
+  els.verdictPill.className = `verdict-pill ${report.verdict.toLowerCase()}`;
+  els.eventCountBadge.textContent = String(report.events.length);
+
+  const isDualTrack = Boolean(report.alignment);
+  const isDualArm = Boolean(state.episode.is_dual_arm && state.episode.secondary_frames?.length);
+  const hasGripper = state.episode.has_gripper !== false;
+  const isEgoMode = state.episode.device_mode === "ego_camera" || !hasGripper;
+
+  els.wrapChkAligned.hidden = !isDualTrack;
+  els.wrapChkRef.hidden = !isDualTrack;
+  els.wrapChkHeat.hidden = !isDualTrack;
+  els.hudErrRow.hidden = !isDualTrack;
+
+  els.armFilterGroup.hidden = !isDualArm;
+  els.wrapChkSeparate.hidden = !isDualArm;
+  els.legendRight.hidden = !isDualArm;
+  els.hudPosRightRow.hidden = !isDualArm;
+  els.hudPosLabel.textContent = isDualArm ? "左手 TCP (m)" : isEgoMode ? "相机位姿 (m)" : "TCP (m)";
+  els.hudGripLabel.textContent = hasGripper ? "夹爪 / 状态" : "角速 / 状态";
+
+  viewer3d.setOptions(
+    {
+      showFence: els.chkFence.checked && report.workspace.workspace_check_enabled !== false,
+      separateDualOrigin: els.chkSeparate.checked,
+    },
+    false
+  );
+  viewer3d.updateData(state.episode, report);
+
+  els.chartHint.textContent = `${state.episode.fps_pose || 60} Hz · ${report.frame_count} 帧`;
+  if (isDualTrack) {
+    const errSeries = els.chkAligned.checked
+      ? report.alignment.per_frame_error_mm
+      : report.alignment.raw_per_frame_error_mm;
+    chartPrimary.setSeries({
+      tSeries: report.series.t,
+      values: errSeries,
+      threshold: report.config.drift_threshold_mm,
+      label: els.chkAligned.checked ? "双轨配准误差 ATE" : "原始未配准误差",
+      unit: "mm",
+      color: "#38bdf8",
+    });
+  } else {
+    chartPrimary.setSeries({
+      tSeries: report.series.t,
+      values: report.series.linear_speed_mps,
+      threshold: report.workspace.max_linear_speed_mps,
+      label: isDualArm ? "左手线速度 Linear Speed" : "末端线速度 Linear Speed",
+      unit: "m/s",
+      color: "#38bdf8",
+    });
+  }
+
+  if (!hasGripper) {
+    chartSecondary.setSeries({
+      tSeries: report.series.t,
+      values: report.series.angular_speed_rps,
+      threshold: report.workspace.max_angular_speed_rps,
+      label: "角速度 Angular Speed",
+      unit: "rad/s",
+      color: "#a855f7",
+    });
+  } else if (report.workspace.workspace_check_enabled === false) {
+    chartSecondary.setSeries({
+      tSeries: report.series.t,
+      values: report.series.gripper_mm,
+      threshold: report.workspace.gripper_max_mm,
+      label: isDualArm ? "左手夹爪开合 Gripper" : "夹爪开合 Gripper",
+      unit: "mm",
+      color: "#22c55e",
+    });
+  } else {
+    chartSecondary.setSeries({
+      tSeries: report.series.t,
+      values: report.series.reach_m,
+      threshold: report.workspace.max_reach_m,
+      label: "机械臂径向臂展 Reach",
+      unit: "m",
+      color: "#22c55e",
+    });
+  }
+
+  els.episodeDesc.textContent = state.episode.description || "";
+  const m = report.summary_metrics;
+  const thirdKpi = hasGripper
+    ? `<div class="kpi-box"><span>最大夹爪</span><strong>${(m.max_gripper_mm || 0).toFixed(1)} mm</strong></div>`
+    : `<div class="kpi-box"><span>峰值角速</span><strong>${(m.max_angular_speed_rps || 0).toFixed(2)} rad/s</strong></div>`;
+  els.kpiGrid.innerHTML = `
+    <div class="kpi-box"><span>健康分</span><strong>${report.health_score} / 100</strong></div>
+    <div class="kpi-box"><span>峰值线速</span><strong>${(m.max_linear_speed_mps || 0).toFixed(2)} m/s</strong></div>
+    ${thirdKpi}
+    <div class="kpi-box"><span>异常占比</span><strong>${((m.anomalous_frame_ratio || 0) * 100).toFixed(1)}%</strong></div>
+  `;
+
+  if (isDualTrack) {
+    const a = report.alignment;
+    els.dualSummary.hidden = false;
+    els.dualSummary.innerHTML =
+      `SE(3) 自动配准：旋转校正 ${a.rotation_angle_deg.toFixed(2)}° · 平移 ${a.translation_norm_mm.toFixed(1)}mm<br>` +
+      `原始 RMSE ${a.raw_ate_rmse_mm.toFixed(1)}mm → 配准后 <strong>${a.ate_rmse_mm.toFixed(2)}mm</strong>` +
+      `（中位 ${a.ate_median_mm.toFixed(2)}mm · P95 ${a.ate_p95_mm.toFixed(2)}mm · RPE ${a.rpe_rmse_mm.toFixed(2)}mm）`;
+  } else {
+    els.dualSummary.hidden = true;
+  }
+
+  renderVisualSummary(report.visual_summary);
+
+  if (report.events.length === 0) {
+    els.eventsList.innerHTML = `<div class="empty-pass">✅ 全程通过质检，未发现定位异常或越界</div>`;
+  } else {
+    els.eventsList.innerHTML = report.events
+      .map((ev, idx) => {
+        const vcHtml = ev.visual_check
+          ? `<div class="vc-badge ${ev.visual_check.status}">${ev.visual_check.badge} · ${ev.visual_check.detail}</div>`
+          : "";
+        return `
+        <div class="event-card ${ev.severity}" data-ev-idx="${idx}">
+          <div class="event-main">
+            <div class="event-rule">${ev.severity === "error" ? "🔴" : "🟡"} ${RULE_TITLES[ev.rule] || ev.rule}</div>
+            <div class="event-msg">${ev.message}</div>
+            ${vcHtml}
+          </div>
+          <span class="event-jump">${ev.t_start.toFixed(2)}s</span>
+        </div>`;
+      })
+      .join("");
+    els.eventsList.querySelectorAll(".event-card").forEach((card) => {
+      card.addEventListener("click", () => {
+        const ev = report.events[Number(card.dataset.evIdx)];
+        if (ev) {
+          pause();
+          seekTo(ev.t_start);
+        }
+      });
+    });
+  }
+
+  renderTimelineAnomalies(report);
+  renderFrameAtTime(state.currentT, false);
+}
+
+function renderTimelineAnomalies(report) {
+  els.scrubberAnomalies.innerHTML = "";
+  const dur = Math.max(1e-3, state.duration);
+  const t0 = state.episode.frames.length ? state.episode.frames[0].t : 0;
+  for (const ev of report.events) {
+    const leftPct = Math.max(0, Math.min(100, ((ev.t_start - t0) / dur) * 100));
+    const widthPct = Math.max(0.6, Math.min(100 - leftPct, ((ev.t_end - ev.t_start) / dur) * 100));
+    const tick = document.createElement("div");
+    tick.className = `anom-tick ${ev.severity}`;
+    tick.style.left = `${leftPct}%`;
+    tick.style.width = `${widthPct}%`;
+    els.scrubberAnomalies.appendChild(tick);
+  }
+}
+
+function renderFrameAtTime(t, syncVideo = false) {
+  if (!state.episode || !state.report) return;
+  const frames = state.episode.frames;
+  if (!frames.length) return;
+  const t0 = frames[0].t;
+  const tMax = t0 + state.duration;
+  state.currentT = Math.max(t0, Math.min(tMax, t));
+
+  const idxL = findFrameIndexAt(frames, state.currentT);
+  const idxR =
+    state.episode.is_dual_arm && state.episode.secondary_frames?.length
+      ? findFrameIndexAt(state.episode.secondary_frames, state.currentT)
+      : null;
+
+  viewer3d.setFrame(idxL, idxR);
+  chartPrimary.setPlayhead(state.currentT);
+  chartSecondary.setPlayhead(state.currentT);
+
+  if (syncVideo) {
+    const relSec = Math.max(0, state.currentT - t0);
+    if (state.hasVideoLeft && Number.isFinite(els.video.duration)) {
+      const targetV = Math.min(els.video.duration, relSec);
+      if (Math.abs(els.video.currentTime - targetV) > 0.025) els.video.currentTime = targetV;
+    }
+    if (state.hasVideoRight && Number.isFinite(els.videoRight.duration)) {
+      const targetR = Math.min(els.videoRight.duration, relSec);
+      if (Math.abs(els.videoRight.currentTime - targetR) > 0.025) els.videoRight.currentTime = targetR;
+    }
+  }
+
+  const f = frames[idxL];
+  const r = state.report;
+  const p = r.alignment && els.chkAligned.checked ? r.alignment.aligned_positions[idxL] : f.pos;
+  els.hudPos.textContent = `${p[0].toFixed(3)}, ${p[1].toFixed(3)}, ${p[2].toFixed(3)}`;
+
+  if (idxR !== null && state.episode.secondary_frames[idxR]) {
+    const pr = state.episode.secondary_frames[idxR].pos;
+    els.hudPosRight.textContent = `${pr[0].toFixed(3)}, ${pr[1].toFixed(3)}, ${pr[2].toFixed(3)}`;
+  }
+
+  const reach = r.series.reach_m[idxL] ?? 0;
+  const speed = r.series.linear_speed_mps[idxL] ?? 0;
+  els.hudKin.textContent = `${reach.toFixed(3)}m · ${speed.toFixed(2)}m/s`;
+
+  const fl = r.series.flags[idxL] || [];
+  const flR = (idxR !== null && r.series.secondary?.flags?.[idxR]) || [];
+  const allFl = [...new Set([...fl, ...flR])];
+  const statusStr = allFl.length ? allFl.map((k) => RULE_TITLES[k] || k).join("/") : "OK";
+  const hasGripper = state.episode.has_gripper !== false;
+  if (hasGripper) {
+    const gripR = idxR !== null ? ` / R:${(state.episode.secondary_frames[idxR]?.gripper_mm ?? 0).toFixed(1)}` : "";
+    els.hudGrip.textContent = `${(f.gripper_mm ?? 0).toFixed(1)}mm${gripR} · ${statusStr}`;
+  } else {
+    const ang = r.series.angular_speed_rps[idxL] ?? 0;
+    els.hudGrip.textContent = `${ang.toFixed(2)} rad/s · ${statusStr}`;
+  }
+  els.hudGrip.style.color = allFl.length ? "#f87171" : "#4ade80";
+
+  if (r.alignment) {
+    const errArr = els.chkAligned.checked ? r.alignment.per_frame_error_mm : r.alignment.raw_per_frame_error_mm;
+    const errVal = errArr[idxL] ?? 0;
+    els.hudErr.textContent = `${errVal.toFixed(2)} mm`;
+    els.hudErr.style.color = errVal > r.config.drift_threshold_mm ? "#f87171" : "#38bdf8";
+  }
+
+  const dur = Math.max(1e-3, state.duration);
+  const frac = Math.max(0, Math.min(1, (state.currentT - t0) / dur));
+  els.scrubberProgress.style.width = `${frac * 100}%`;
+  els.scrubberThumb.style.left = `${frac * 100}%`;
+  els.timeReadout.textContent = `${(state.currentT - t0).toFixed(2).padStart(5, "0")}s / ${dur.toFixed(2).padStart(5, "0")}s`;
+  els.frameReadout.textContent = `F ${String(idxL).padStart(3, "0")} / ${frames.length}`;
+}
+
+function seekTo(t) {
+  renderFrameAtTime(t, true);
+}
+
+function play() {
+  if (!state.episode || !state.episode.frames.length) return;
+  const t0 = state.episode.frames[0].t;
+  if (state.currentT >= t0 + state.duration - 0.02) seekTo(t0);
+  state.playing = true;
+  state.lastTickMs = performance.now();
+  els.btnPlay.textContent = "⏸";
+  if (state.hasVideoLeft && els.video.readyState >= 2) {
+    els.video.playbackRate = state.playbackRate;
+    els.video.play().catch(() => {});
+  }
+  if (state.hasVideoRight && els.videoRight.readyState >= 2) {
+    els.videoRight.playbackRate = state.playbackRate;
+    els.videoRight.play().catch(() => {});
+  }
+}
+
+function pause() {
+  state.playing = false;
+  els.btnPlay.textContent = "▶";
+  if (state.hasVideoLeft && !els.video.paused) els.video.pause();
+  if (state.hasVideoRight && !els.videoRight.paused) els.videoRight.pause();
+}
+
+function playbackLoop(nowMs) {
+  if (state.playing && state.episode && state.episode.frames.length >= 2) {
+    const t0 = state.episode.frames[0].t;
+    const tMax = t0 + state.duration;
+    if (state.hasVideoLeft && !els.video.paused && !els.video.ended && els.video.readyState >= 2) {
+      const tCur = t0 + els.video.currentTime;
+      // Gently keep right video locked within 80ms of left video
+      if (state.hasVideoRight && els.videoRight.readyState >= 2 && Math.abs(els.videoRight.currentTime - els.video.currentTime) > 0.08) {
+        els.videoRight.currentTime = Math.min(els.videoRight.duration || els.video.currentTime, els.video.currentTime);
+      }
+      renderFrameAtTime(tCur, false);
+    } else {
+      const dt = Math.min(0.1, (nowMs - state.lastTickMs) / 1000) * state.playbackRate;
+      const nextT = state.currentT + dt;
+      if (nextT >= tMax) {
+        renderFrameAtTime(tMax, true);
+        pause();
+      } else {
+        renderFrameAtTime(nextT, false);
+      }
+    }
+  }
+  state.lastTickMs = nowMs;
+  requestAnimationFrame(playbackLoop);
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || "");
+      const idx = res.indexOf(",");
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error("读取文件失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function syncRigUI() {
+  const cfg = state.rigConfig;
+  els.radBuiltinUmi.checked = cfg.model_type === "builtin_umi" || !cfg.model_type;
+  els.radBuiltinEgo.checked = cfg.model_type === "builtin_ego_camera";
+  els.radCustomMesh.checked = cfg.model_type === "custom_mesh";
+  els.radCustomMesh.disabled = !cfg.custom_model_url;
+  els.customModelName.textContent = cfg.custom_model_name
+    ? `已持久化：${cfg.custom_model_name}`
+    : "未导入外部模型";
+
+  const [rx, ry, rz] = cfg.rot_deg || [0, 0, 0];
+  const [ox, oy, oz] = cfg.offset_m || [0, 0, 0];
+  const sc = Number(cfg.scale) || 1.0;
+
+  els.slRigRx.value = rx; els.valRigRx.textContent = `${rx}°`;
+  els.slRigRy.value = ry; els.valRigRy.textContent = `${ry}°`;
+  els.slRigRz.value = rz; els.valRigRz.textContent = `${rz}°`;
+  els.slRigScale.value = sc; els.valRigScale.textContent = `${sc.toFixed(2)}x`;
+  els.slRigOx.value = (ox * 100).toFixed(1); els.valRigOx.textContent = `${(ox * 100).toFixed(1)} cm`;
+  els.slRigOy.value = (oy * 100).toFixed(1); els.valRigOy.textContent = `${(oy * 100).toFixed(1)} cm`;
+  els.slRigOz.value = (oz * 100).toFixed(1); els.valRigOz.textContent = `${(oz * 100).toFixed(1)} cm`;
+
+  els.worldUpGroup.querySelectorAll("[data-up]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.up === (cfg.world_up || "z_up"));
+  });
+
+  const refs = cfg.ref_image_urls || [];
+  [els.refImg0, els.refImg1].forEach((imgEl, i) => {
+    if (refs[i]) {
+      imgEl.src = `${refs[i]}&_t=${Date.now()}`;
+      imgEl.hidden = false;
+    } else {
+      imgEl.hidden = true;
+    }
+  });
+}
+
+async function loadPersistedRigConfig() {
+  if (state.serverAvailable) {
+    try {
+      const r = await fetch("/api/device_rig");
+      if (r.ok) {
+        state.rigConfig = await r.json();
+      }
+    } catch { /* fallback */ }
+  } else {
+    try {
+      const raw = localStorage.getItem("robocheck_device_rig");
+      if (raw) Object.assign(state.rigConfig, JSON.parse(raw));
+    } catch { /* ignore */ }
+  }
+  syncRigUI();
+  await viewer3d.applyRigConfig(state.rigConfig);
+}
+
+async function saveRigConfig(silent = false) {
+  const patch = {
+    model_type: state.rigConfig.model_type,
+    world_up: state.rigConfig.world_up,
+    pose_source: state.rigConfig.pose_source,
+    rot_deg: state.rigConfig.rot_deg,
+    offset_m: state.rigConfig.offset_m,
+    scale: state.rigConfig.scale,
+  };
+  if (state.serverAvailable) {
+    const r = await fetch("/api/device_rig/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "保存失败");
+    state.rigConfig = data;
+  } else {
+    try {
+      localStorage.setItem("robocheck_device_rig", JSON.stringify(state.rigConfig));
+    } catch { /* ignore */ }
+  }
+  syncRigUI();
+  await viewer3d.applyRigConfig(state.rigConfig);
+  if (!silent) showToast("✅ 设备模型与朝向配置已永久保存（重启后端不变）");
+}
+
+function loadEpisodeObject(ep, videoUrl = null, secVideoUrl = null) {
+  pause();
+  state.episode = ep;
+  state.workspace = { ...DEFAULT_WORKSPACE, ...(ep.workspace || {}) };
+  state.config = { ...DEFAULT_CONFIG };
+
+  // Show Pose Source switcher when both raw & merged are available
+  const avail = ep.available_sources || [];
+  const hasBothSrc = avail.includes("raw") && avail.includes("merged");
+  els.poseSourceGroup.hidden = !hasBothSrc;
+  if (hasBothSrc) {
+    const activeSrc = ep.active_source || "raw";
+    els.poseSourceGroup.querySelectorAll("[data-source]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.source === activeSrc);
+    });
+  }
+
+  // Automatically match world up-axis to the loaded episode (raw SteamVR -> y_up, merged/demos -> z_up)
+  const targetUp =
+    ep.recommended_world_up ||
+    (ep.source_format && ep.source_format.startsWith("synthetic") ? "z_up" : null);
+  if (targetUp && state.rigConfig.world_up !== targetUp) {
+    state.rigConfig.world_up = targetUp;
+    syncRigUI();
+    viewer3d.applyRigConfig(state.rigConfig);
+  }
+
+  const frames = ep.frames || [];
+  const t0 = frames.length ? frames[0].t : 0;
+  let dur = frames.length >= 2 ? frames[frames.length - 1].t - t0 : 0;
+  if (ep.is_dual_arm && ep.secondary_frames?.length >= 2) {
+    dur = Math.max(dur, ep.secondary_frames[ep.secondary_frames.length - 1].t - t0);
+  }
+  state.currentT = t0;
+  state.duration = Math.max(0, dur);
+
+  const isDualArm = Boolean(ep.is_dual_arm && ep.secondary_frames?.length);
+  els.videoGrid.classList.toggle("dual", isDualArm);
+  els.videoSlotRight.hidden = !isDualArm;
+  els.videoTagLeft.hidden = !isDualArm;
+  els.videoCardTitle.textContent = isDualArm ? "双手第一视角同步视频 (L + R)" : "第一视角同步视频";
+
+  state.hasVideoLeft = configureVideoSlot(els.video, els.videoStatusLeft, videoUrl);
+  state.hasVideoRight = isDualArm
+    ? configureVideoSlot(els.videoRight, els.videoStatusRight, secVideoUrl)
+    : false;
+
+  els.videoMeta.textContent =
+    state.hasVideoLeft || state.hasVideoRight
+      ? `${ep.fps_video || 30} FPS · ${isDualArm ? "双路同步" : "H.264 同步"}`
+      : "无视频 · 纯 3D 位姿";
+
+  syncSlidersFromState();
+  recomputeAndRender();
+  viewer3d.focusOnTrajectory();
+}
+
+async function loadBuiltInDemo(demoEntry) {
+  state.activeDemoId = demoEntry.episode_id;
+  state.sourceMode = "demo";
+  els.demoSwitcher.querySelectorAll(".demo-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.id === demoEntry.episode_id);
+  });
+
+  try {
+    const resp = await fetch(`demos/${demoEntry.json_file}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const ep = await resp.json();
+    const vUrl = demoEntry.video_file ? `demos/${demoEntry.video_file}` : null;
+    loadEpisodeObject(ep, vUrl, null);
+  } catch (err) {
+    showToast(`加载样例失败：${err.message}`, 4000);
+  }
+}
+
+async function initDemos() {
+  try {
+    const resp = await fetch("demos/manifest.json");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const manifest = await resp.json();
+    state.demos = manifest.demos || [];
+    els.demoSwitcher.innerHTML = state.demos
+      .map((d, i) => {
+        const shortName = d.title.split("·")[0].trim();
+        return `<button class="demo-pill" data-id="${d.episode_id}" type="button">0${i + 1} ${shortName}</button>`;
+      })
+      .join("");
+    els.demoSwitcher.querySelectorAll(".demo-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const entry = state.demos.find((d) => d.episode_id === btn.dataset.id);
+        if (entry) loadBuiltInDemo(entry);
+      });
+    });
+
+    const defaultDemo = state.demos[1] || state.demos[0];
+    if (defaultDemo) await loadBuiltInDemo(defaultDemo);
+  } catch {
+    els.demoSwitcher.innerHTML = `<span class="muted-hint">请通过本地服务（robocheck serve）或 GitHub Pages 访问</span>`;
+  }
+}
+
+async function handleLocalFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const low = file.name.toLowerCase();
+    const ep = low.endsWith(".txt")
+      ? parseTumEpisode(text, file.name)
+      : low.endsWith(".csv")
+        ? parseCsvEpisode(text, file.name)
+        : JSON.parse(text);
+    state.activeDemoId = null;
+    state.sourceMode = "browser";
+    els.demoSwitcher.querySelectorAll(".demo-pill").forEach((b) => b.classList.remove("active"));
+    loadEpisodeObject(ep, null, null);
+    showToast(`已只读加载本地文件：${file.name}（${ep.frames.length} 帧）`);
+  } catch (err) {
+    showToast(`文件解析失败：${err.message}`, 4000);
+  }
+}
+
+function bindUI() {
+  els.btnViewBatch.addEventListener("click", () => setViewMode("batch"));
+  els.btnViewInspector.addEventListener("click", () => setViewMode("inspector", Boolean(state.activeBatchItemId)));
+  els.btnBackBatch.addEventListener("click", () => setViewMode("batch"));
+
+  els.reviewStrip.querySelectorAll("[data-rev]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!state.activeBatchItemId) return;
+      const rev = btn.dataset.rev;
+      const nextId = await batchUI.setReview(state.activeBatchItemId, rev);
+      showToast(`已标记复核结论，${nextId ? "自动跳转下一条待复核" : "本批已全部复核完"}`);
+      if (nextId) await batchUI.openEpisodeFor3D(nextId);
+      else setViewMode("batch");
+    });
+  });
+
+  // Pose source switcher (standard calibrated track vs raw sensor debug track)
+  els.poseSourceGroup.querySelectorAll("[data-source]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const src = btn.dataset.source;
+      state.rigConfig.pose_source = src;
+      state.rigConfig.world_up = src === "raw" ? "y_up" : "z_up";
+      syncRigUI();
+      await viewer3d.applyRigConfig(state.rigConfig);
+      els.poseSourceGroup.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("active", b.dataset.source === src));
+      saveRigConfig(true).catch(() => {});
+      if (state.activeBatchItemId) {
+        await batchUI.openEpisodeFor3D(state.activeBatchItemId, src);
+        showToast(
+          src === "raw"
+            ? "已切换至：真实空间裸轨 + AX=XB 自动外参 (Y↑ SteamVR)"
+            : "已切换至：归零标准轨 (merged · Z↑ UMI)"
+        );
+      }
+    });
+  });
+
+  // World Up-Axis switcher (Z-Up UMI/ROS vs Y-Up SteamVR)
+  els.worldUpGroup.querySelectorAll("[data-up]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      state.rigConfig.world_up = btn.dataset.up;
+      syncRigUI();
+      await viewer3d.applyRigConfig(state.rigConfig);
+      viewer3d.focusOnTrajectory();
+      saveRigConfig(true).catch(() => {});
+      showToast(btn.dataset.up === "y_up" ? "已切换世界坐标系：Y↑ (SteamVR)" : "已切换世界坐标系：Z↑ (UMI/ROS)");
+    });
+  });
+
+  // Persistent Device Rig Studio Drawer controls
+  els.btnOpenRigModal.addEventListener("click", () => {
+    els.rigDrawer.hidden = !els.rigDrawer.hidden;
+    syncRigUI();
+  });
+  els.btnCloseRigModal.addEventListener("click", () => {
+    els.rigDrawer.hidden = true;
+  });
+
+  const onRigLiveChange = async () => {
+    state.rigConfig.model_type = els.radCustomMesh.checked
+      ? "custom_mesh"
+      : els.radBuiltinEgo.checked
+        ? "builtin_ego_camera"
+        : "builtin_umi";
+    state.rigConfig.rot_deg = [Number(els.slRigRx.value), Number(els.slRigRy.value), Number(els.slRigRz.value)];
+    state.rigConfig.offset_m = [
+      Number(els.slRigOx.value) / 100,
+      Number(els.slRigOy.value) / 100,
+      Number(els.slRigOz.value) / 100,
+    ];
+    state.rigConfig.scale = Number(els.slRigScale.value);
+    syncRigUI();
+    await viewer3d.applyRigConfig(state.rigConfig);
+  };
+
+  [els.radBuiltinUmi, els.radBuiltinEgo, els.radCustomMesh].forEach((r) => r.addEventListener("change", onRigLiveChange));
+  [els.slRigRx, els.slRigRy, els.slRigRz, els.slRigScale, els.slRigOx, els.slRigOy, els.slRigOz].forEach((sl) =>
+    sl.addEventListener("input", onRigLiveChange)
+  );
+
+  els.rigDrawer.querySelectorAll("[data-mount]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const parts = String(btn.dataset.mount || "0,0,0").split(",").map(Number);
+      state.rigConfig.rot_deg = [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+      syncRigUI();
+      viewer3d.applyRigConfig(state.rigConfig);
+      showToast(`已切换安装预设：${btn.textContent.trim()} (${state.rigConfig.rot_deg.join("°, ")}°)`);
+    });
+  });
+
+  els.rigDrawer.querySelectorAll("[data-qrot]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const axis = btn.dataset.qrot === "x" ? 0 : btn.dataset.qrot === "y" ? 1 : 2;
+      const cur = (state.rigConfig.rot_deg[axis] || 0) + 90;
+      state.rigConfig.rot_deg[axis] = cur > 180 ? cur - 360 : cur;
+      syncRigUI();
+      viewer3d.applyRigConfig(state.rigConfig);
+    });
+  });
+  els.btnZeroRot.addEventListener("click", () => {
+    state.rigConfig.rot_deg = [0, 0, 0];
+    syncRigUI();
+    viewer3d.applyRigConfig(state.rigConfig);
+  });
+
+  els.inputCustomModel.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      if (state.serverAvailable) {
+        showToast("正在上传并永久保存 3D 模型...");
+        const data_b64 = await fileToBase64(file);
+        const r = await fetch("/api/device_rig/upload_model", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filename: file.name, data_b64 }),
+        });
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "上传失败");
+        state.rigConfig = data;
+      } else {
+        state.rigConfig.custom_model_url = URL.createObjectURL(file);
+        state.rigConfig.custom_model_name = file.name;
+        state.rigConfig.model_type = "custom_mesh";
+      }
+      syncRigUI();
+      await viewer3d.applyRigConfig(state.rigConfig);
+      showToast(`✅ 已导入并持久保存设备 3D 模型：${file.name}`);
+    } catch (err) {
+      showToast(`导入模型失败：${err.message}`, 4500);
+    }
+  });
+
+  [
+    [els.inputRefImg0, 0],
+    [els.inputRefImg1, 1],
+  ].forEach(([inp, slot]) => {
+    inp.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        if (state.serverAvailable) {
+          const data_b64 = await fileToBase64(file);
+          const r = await fetch("/api/device_rig/upload_ref", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ slot, filename: file.name, data_b64 }),
+          });
+          const data = await r.json();
+          if (!r.ok) throw new Error(data.error || "上传失败");
+          state.rigConfig = data;
+        } else {
+          const refs = state.rigConfig.ref_image_urls || [];
+          refs[slot] = URL.createObjectURL(file);
+          state.rigConfig.ref_image_urls = refs;
+        }
+        syncRigUI();
+        showToast(`✅ 已保存参考图 ${slot + 1}`);
+      } catch (err) {
+        showToast(`上传参考图失败：${err.message}`, 4000);
+      }
+    });
+  });
+
+  els.btnSaveRig.addEventListener("click", async () => {
+    try {
+      await saveRigConfig(false);
+    } catch (err) {
+      showToast(`保存失败：${err.message}`, 4000);
+    }
+  });
+
+  els.btnResetRig.addEventListener("click", async () => {
+    try {
+      if (state.serverAvailable) {
+        const r = await fetch("/api/device_rig/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ keep_refs: true }),
+        });
+        state.rigConfig = await r.json();
+      } else {
+        state.rigConfig = {
+          model_type: "builtin_umi",
+          custom_model_url: null,
+          custom_model_name: null,
+          ref_image_urls: state.rigConfig.ref_image_urls || [],
+          world_up: "z_up",
+          pose_source: "raw",
+          rot_deg: [0, 0, 0],
+          offset_m: [0, 0, 0],
+          scale: 1.0,
+        };
+        localStorage.removeItem("robocheck_device_rig");
+      }
+      syncRigUI();
+      await viewer3d.applyRigConfig(state.rigConfig);
+      viewer3d.focusOnTrajectory();
+      showToast("已恢复内置手持 UMI 默认模型");
+    } catch (err) {
+      showToast(`重置失败：${err.message}`);
+    }
+  });
+
+  // Camera presets
+  document.querySelectorAll("[data-cam]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-cam]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      viewer3d.setCameraPreset(btn.dataset.cam);
+    });
+  });
+
+  // Dual-arm filter buttons
+  els.armFilterGroup.querySelectorAll("[data-arm]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      els.armFilterGroup.querySelectorAll("[data-arm]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      viewer3d.setOptions({ armFilter: btn.dataset.arm });
+      viewer3d.focusOnTrajectory();
+    });
+  });
+
+  els.chkSeparate.addEventListener("change", () => {
+    viewer3d.setOptions({ separateDualOrigin: els.chkSeparate.checked });
+    viewer3d.focusOnTrajectory();
+    renderFrameAtTime(state.currentT, false);
+  });
+
+  // 3D toggles
+  els.chkFence.addEventListener("change", () => viewer3d.setOptions({ showFence: els.chkFence.checked }));
+  els.chkRef.addEventListener("change", () => viewer3d.setOptions({ showReference: els.chkRef.checked }));
+  els.chkHeat.addEventListener("change", () => viewer3d.setOptions({ useHeatmap: els.chkHeat.checked }));
+  els.chkAligned.addEventListener("change", () => {
+    viewer3d.setOptions({ useAligned: els.chkAligned.checked });
+    recomputeAndRender();
+  });
+
+  // Inspector tabs
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(btn.dataset.tab === "report" ? "tabReport" : "tabFence").classList.add("active");
+    });
+  });
+
+  // Live workspace sliders
+  const onSlider = () => {
+    state.workspace.workspace_check_enabled = els.chkWsEnable.checked;
+    state.workspace.max_reach_m = Number(els.slMaxReach.value);
+    state.workspace.min_reach_m = Number(els.slMinReach.value);
+    state.workspace.table_z_m = Number(els.slTableZ.value);
+    state.workspace.max_linear_speed_mps = Number(els.slMaxVel.value);
+    state.workspace.max_angular_speed_rps = Number(els.slMaxAng.value);
+    state.workspace.gripper_max_mm = Number(els.slGripMax.value);
+    state.config.drift_threshold_mm = Number(els.slDriftThr.value);
+    syncSlidersFromState();
+    recomputeAndRender();
+  };
+  els.chkWsEnable.addEventListener("change", onSlider);
+  [
+    els.slMaxReach, els.slMinReach, els.slTableZ,
+    els.slMaxVel, els.slMaxAng, els.slGripMax, els.slDriftThr,
+  ].forEach((sl) => sl.addEventListener("input", onSlider));
+
+  els.btnResetFence.addEventListener("click", () => {
+    state.workspace = { ...DEFAULT_WORKSPACE, ...((state.episode && state.episode.workspace) || {}) };
+    state.config = { ...DEFAULT_CONFIG };
+    syncSlidersFromState();
+    recomputeAndRender();
+    showToast("已恢复默认参数");
+  });
+
+  // Transport controls
+  els.btnPlay.addEventListener("click", () => (state.playing ? pause() : play()));
+  els.btnPrev.addEventListener("click", () => {
+    if (!state.episode) return;
+    pause();
+    const idx = findFrameIndexAt(state.episode.frames, state.currentT);
+    seekTo(state.episode.frames[Math.max(0, idx - 1)].t);
+  });
+  els.btnNext.addEventListener("click", () => {
+    if (!state.episode) return;
+    pause();
+    const idx = findFrameIndexAt(state.episode.frames, state.currentT);
+    seekTo(state.episode.frames[Math.min(state.episode.frames.length - 1, idx + 1)].t);
+  });
+  els.speedSelect.addEventListener("change", () => {
+    state.playbackRate = Number(els.speedSelect.value);
+    if (state.hasVideoLeft) els.video.playbackRate = state.playbackRate;
+    if (state.hasVideoRight) els.videoRight.playbackRate = state.playbackRate;
+  });
+  els.video.addEventListener("ended", () => pause());
+
+  // Timeline scrubbing
+  let scrubbing = false;
+  const scrubAt = (clientX) => {
+    if (!state.episode || !state.episode.frames.length) return;
+    const rect = els.scrubberWrap.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    const t0 = state.episode.frames[0].t;
+    seekTo(t0 + frac * state.duration);
+  };
+  els.scrubberWrap.addEventListener("pointerdown", (e) => {
+    scrubbing = true;
+    pause();
+    els.scrubberWrap.setPointerCapture(e.pointerId);
+    scrubAt(e.clientX);
+  });
+  els.scrubberWrap.addEventListener("pointermove", (e) => {
+    if (scrubbing) scrubAt(e.clientX);
+  });
+  els.scrubberWrap.addEventListener("pointerup", () => {
+    scrubbing = false;
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+    if (state.viewMode !== "inspector") return;
+    if (e.code === "Space") {
+      e.preventDefault();
+      state.playing ? pause() : play();
+    } else if (e.code === "ArrowLeft") {
+      e.preventDefault();
+      els.btnPrev.click();
+    } else if (e.code === "ArrowRight") {
+      e.preventDefault();
+      els.btnNext.click();
+    }
+  });
+
+  // Single file input
+  els.fileInput.addEventListener("change", (e) => {
+    handleLocalFile(e.target.files[0]);
+    e.target.value = "";
+  });
+
+  // Export read-only diagnostic report JSON
+  els.btnExportReport.addEventListener("click", () => {
+    if (!state.report) return;
+    const { series, ...cleanReport } = state.report;
+    const blob = new Blob([JSON.stringify(cleanReport, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `robocheck_report_${state.report.episode_id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("已导出只读体检报告 JSON");
+  });
+}
+
+async function bootstrap() {
+  bindUI();
+  let health = null;
+  try {
+    const r = await fetch("/api/health");
+    if (r.ok) health = await r.json();
+  } catch {
+    health = null;
+  }
+  state.serverAvailable = Boolean(health && health.ok);
+  await loadPersistedRigConfig();
+  await batchUI.init(health);
+  await initDemos();
+  if (health && health.default_root) {
+    setViewMode("batch");
+  }
+  requestAnimationFrame(playbackLoop);
+}
+
+bootstrap();

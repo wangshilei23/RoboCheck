@@ -1,0 +1,25 @@
+{
+  "_comment": "复制本文件并重命名为 profile.local.json 放到待扫描数据根目录，即可免改源码适配自定义列名、坐标模式与文件名匹配（profile.local.json 已被 .gitignore 屏蔽）",
+  "columns": {
+    "t": "timestamp",
+    "x": "pos_x",
+    "y": "pos_y",
+    "z": "pos_z",
+    "qx": "qx",
+    "qy": "qy",
+    "qz": "qz",
+    "qw": "qw",
+    "gripper": "gripper_mm",
+    "ref_x": "gt_x",
+    "ref_y": "gt_y",
+    "ref_z": "gt_z"
+  },
+  "time_unit": "auto",
+  "pos_unit": "auto",
+  "gripper_unit": "auto",
+  "coord_mode": "auto",
+  "fps_fallback": 60.0,
+  "pose_name_hint": null,
+  "video_name_hint": null,
+  "gripper_name_hint": null
+}

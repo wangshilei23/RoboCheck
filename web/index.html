@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RoboCheck · 具身 3D 轨迹批量质检与视位交叉验证工作台</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">RC</span>
+        <div class="brand-text">
+          <h1>RoboCheck</h1>
+          <span class="brand-sub">Local Read-Only Batch QA · Dual-Arm 3D · Visual-Pose Verify</span>
+        </div>
+      </div>
+
+      <!-- Primary View Switcher -->
+      <div class="view-switch" role="tablist">
+        <button class="view-btn" id="btnViewBatch" type="button">📊 批量质检队列</button>
+        <button class="view-btn active" id="btnViewInspector" type="button">🧊 单条 3D 复核</button>
+      </div>
+
+      <!-- Inspector Quick Context: Built-in Demos OR Active Batch Review Strip -->
+      <div class="demo-switcher" id="demoSwitcher" aria-label="演示样例切换">
+        <span class="muted-hint">正在加载样例...</span>
+      </div>
+
+      <div class="review-strip" id="reviewStrip" hidden>
+        <button class="btn btn-ghost" id="btnBackBatch" type="button">← 返回列表</button>
+        <span class="review-ep-name mono" id="reviewEpName">--</span>
+        <button class="btn-rev ok" data-rev="approved" type="button">✅ 放行</button>
+        <button class="btn-rev warn" data-rev="needs_repair" type="button">⚠️ 待修片</button>
+        <button class="btn-rev bad" data-rev="rejected" type="button">❌ 剔除</button>
+      </div>
+
+      <div class="top-actions">
+        <label class="btn btn-ghost" for="fileInput" title="本地只读解析单条 JSON / CSV / TUM .txt 轨迹">
+          导入单条
+        </label>
+        <input id="fileInput" type="file" accept=".json,.csv,.txt" hidden />
+        <button class="btn btn-ghost" id="btnExportReport" type="button">导出报告</button>
+        <div class="verdict-pill" id="verdictPill">--</div>
+      </div>
+    </header>
+
+    <!-- VIEW A: Batch Inspection Queue Workbench -->
+    <section class="batch-view" id="batchView" hidden>
+      <!-- Folder Intake & Queue Controls -->
+      <div class="batch-toolbar">
+        <div class="intake-row">
+          <div class="server-scan-bar" id="serverScanBar" hidden>
+            <button class="btn btn-primary" id="btnPickNativeFolder" type="button" title="弹窗选择本地数据文件夹（走本地 Python 后端，支持 FFmpeg 转码与视位对比）">
+              📂 选择数据文件夹
+            </button>
+            <input
+              type="text"
+              id="inputFolderPath"
+              class="path-input"
+              placeholder="或粘贴本地数据大目录路径（自动合并左右手、配对视频与夹爪、支持 FFmpeg 视位对比）"
+            />
+            <label class="limit-wrap" title="单批安全上限（默认 100 条）">
+              上限
+              <input type="number" id="inputMaxLimit" min="1" max="1000" value="100" />
+            </label>
+            <button class="btn btn-accent" id="btnScanFolder" type="button">扫描目录</button>
+            <button class="btn btn-ghost" id="btnScanDemos" type="button">扫内置样例</button>
+          </div>
+
+          <div class="intake-actions">
+            <label class="btn btn-ghost" id="lblBrowserPicker" for="folderPickerInput" title="纯浏览器免后端直读（注意：浏览器不支持 mp4v/MJPG 视频转码，本地数据优先点左侧蓝色「选择数据文件夹」）">
+              📁 网页直读文件夹
+            </label>
+            <input id="folderPickerInput" type="file" webkitdirectory directory multiple hidden />
+            <button class="btn btn-accent" id="btnSim100" type="button">⚡ 演练 100 条队列</button>
+            <span class="mode-badge" id="batchModeBadge">纯浏览器沙盒模式 · 本地只读</span>
+          </div>
+        </div>
+
+        <div class="queue-ctrl-row">
+          <div class="queue-btns">
+            <button class="btn btn-primary" id="btnBatchStart" type="button">▶ 开始批量质检</button>
+            <button class="btn btn-danger" id="btnBatchPause" type="button" disabled>⏸ 暂停</button>
+            <button class="btn btn-ghost" id="btnBatchReset" type="button">🔄 重置未检</button>
+            <button class="btn btn-ghost" id="btnBatchExport" type="button">📥 导出验收清单</button>
+          </div>
+          <div class="progress-block">
+            <div class="progress-text" id="batchProgressText">已质检 0 / 0 · 未质检 0</div>
+            <div class="progress-track">
+              <div class="progress-fill" id="batchProgressFill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="batch-banner" id="batchBanner"></div>
+        <div class="batch-kpis" id="batchKpis"></div>
+
+        <div class="filter-bar">
+          <div class="filter-pills" id="batchFilters">
+            <button class="chip-btn active" data-filter="all" type="button">全部</button>
+            <button class="chip-btn" data-filter="pending" type="button">未质检</button>
+            <button class="chip-btn" data-filter="checked" type="button">已质检</button>
+            <button class="chip-btn" data-filter="FAIL" type="button">🔴 FAIL 拦截</button>
+            <button class="chip-btn" data-filter="WARN" type="button">🟡 WARN 待复核</button>
+            <button class="chip-btn" data-filter="PASS" type="button">🟢 PASS 通过</button>
+            <button class="chip-btn" data-filter="unreviewed" type="button">待人工复核</button>
+          </div>
+          <select class="speed-select" id="batchSortSelect" aria-label="排序方式">
+            <option value="severity" selected>按严重度置顶 (FAIL → WARN → 未检 → PASS)</option>
+            <option value="order">按目录原顺序</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Batch Triage Table -->
+      <div class="batch-table-wrap">
+        <table class="batch-table">
+          <thead>
+            <tr>
+              <th style="width:46px">#</th>
+              <th>会话 / 相对路径</th>
+              <th style="width:110px">格式与视频</th>
+              <th style="width:90px">队列状态</th>
+              <th style="width:115px">自动结论</th>
+              <th>检出问题（含视位交叉验证 / 小毛刺 / 跳变 / 越界）</th>
+              <th style="width:170px">复核与操作</th>
+            </tr>
+          </thead>
+          <tbody id="batchTableBody">
+            <tr><td colspan="7" class="empty-cell">尚未加载批量数据队列</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- VIEW B: Single-Episode 3D Inspector Split Workspace -->
+    <main class="workspace" id="inspectorView">
+      <!-- Left: Three.js 3D Sandbox -->
+      <section class="pane pane-3d" id="pane3d">
+        <div class="viewport-3d" id="viewport3d"></div>
+
+        <!-- Top-left floating camera & layer controls -->
+        <div class="overlay-bar overlay-top-left">
+          <div class="btn-group">
+            <button class="chip-btn active" data-cam="rear" type="button" title="从双手后方往前看（左 L 在左、右 R 在右）">后视正向</button>
+            <button class="chip-btn" data-cam="iso" type="button">等轴测</button>
+            <button class="chip-btn" data-cam="top" type="button">俯视</button>
+            <button class="chip-btn" data-cam="side" type="button">侧视</button>
+          </div>
+
+          <div class="btn-group" id="poseSourceGroup" hidden title="默认使用真实世界坐标裸轨并通过 AX=XB 自动解算手眼外参；可随时切回归零标准轨对照">
+            <button class="chip-btn active" data-source="raw" type="button">裸轨+自动外参</button>
+            <button class="chip-btn" data-source="merged" type="button">归零标准轨</button>
+          </div>
+
+          <div class="btn-group" id="worldUpGroup" title="切换世界坐标系朝上轴（裸轨自动 Y↑ SteamVR，标准轨自动 Z↑ UMI）">
+            <button class="chip-btn active" data-up="z_up" type="button">Z↑ UMI</button>
+            <button class="chip-btn" data-up="y_up" type="button">Y↑ SteamVR</button>
+          </div>
+
+          <div class="btn-group" id="armFilterGroup" hidden>
+            <button class="chip-btn active" data-arm="both" type="button">L+R</button>
+            <button class="chip-btn" data-arm="left" type="button">左手</button>
+            <button class="chip-btn" data-arm="right" type="button">右手</button>
+          </div>
+
+          <button class="toggle-chip" id="btnOpenRigModal" type="button" title="导入自定义 3D 设备模型(.glb/.stl/.obj)或按硬件图纸微调固定安装角，永久保存">
+            🛠️ 设备模型
+          </button>
+
+          <label class="toggle-chip" id="wrapChkSeparate" hidden title="当左右手各自归零在原点时，适度左右展开方便清晰对比两手轨迹">
+            <input type="checkbox" id="chkSeparate" checked />
+            <span>双手展开视图</span>
+          </label>
+
+          <label class="toggle-chip">
+            <input type="checkbox" id="chkFence" checked />
+            <span>安全围栏</span>
+          </label>
+          <label class="toggle-chip dual-only" id="wrapChkAligned" hidden>
+            <input type="checkbox" id="chkAligned" checked />
+            <span>SE(3) 配准</span>
+          </label>
+          <label class="toggle-chip dual-only" id="wrapChkRef" hidden>
+            <input type="checkbox" id="chkRef" checked />
+            <span>参考真值</span>
+          </label>
+          <label class="toggle-chip dual-only" id="wrapChkHeat" hidden>
+            <input type="checkbox" id="chkHeat" checked />
+            <span>误差热力色</span>
+          </label>
+        </div>
+
+        <!-- Top-right legend -->
+        <div class="overlay-legend" id="legend3d">
+          <span><i class="dot dot-ok"></i>左手/主轨</span>
+          <span id="legendRight" hidden><i class="dot dot-right"></i>右手</span>
+          <span><i class="dot dot-start"></i>起点</span>
+          <span><i class="dot dot-end"></i>终点</span>
+          <span><i class="dot dot-err"></i>故障(可点)</span>
+        </div>
+
+        <!-- Bottom-left live telemetry HUD -->
+        <div class="hud-panel" id="hudPanel">
+          <div class="hud-row">
+            <span class="hud-k" id="hudPosLabel">TCP (m)</span>
+            <span class="hud-v" id="hudPos">0.000, 0.000, 0.000</span>
+          </div>
+          <div class="hud-row" id="hudPosRightRow" hidden>
+            <span class="hud-k">右手 TCP (m)</span>
+            <span class="hud-v" id="hudPosRight">0.000, 0.000, 0.000</span>
+          </div>
+          <div class="hud-row">
+            <span class="hud-k">臂展 / 速度</span>
+            <span class="hud-v" id="hudKin">0.000m · 0.00m/s</span>
+          </div>
+          <div class="hud-row">
+            <span class="hud-k" id="hudGripLabel">夹爪 / 状态</span>
+            <span class="hud-v" id="hudGrip">0.0mm · OK</span>
+          </div>
+          <div class="hud-row" id="hudErrRow" hidden>
+            <span class="hud-k">双轨误差</span>
+            <span class="hud-v" id="hudErr">0.0 mm</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Dual/Single Video + Charts + Report/Sliders -->
+      <aside class="pane pane-right">
+        <!-- Card 1: Synchronized First-Person Video (Single OR Side-by-Side L+R) -->
+        <div class="card card-video">
+          <div class="card-head">
+            <span class="card-title" id="videoCardTitle">第一视角同步视频</span>
+            <span class="card-meta" id="videoMeta">30 FPS · H.264</span>
+          </div>
+          <div class="video-grid" id="videoGrid">
+            <div class="video-slot" id="videoSlotLeft">
+              <span class="video-tag tag-l" id="videoTagLeft" hidden>左手 L</span>
+              <video id="videoPlayer" playsinline muted preload="auto"></video>
+              <div class="video-status" id="videoStatusLeft" hidden></div>
+            </div>
+            <div class="video-slot" id="videoSlotRight" hidden>
+              <span class="video-tag tag-r">右手 R</span>
+              <video id="videoPlayerRight" playsinline muted preload="auto"></video>
+              <div class="video-status" id="videoStatusRight" hidden></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Synchronized Telemetry Charts -->
+        <div class="card card-charts">
+          <div class="card-head">
+            <span class="card-title">多源同步遥测曲线（点击可跳转）</span>
+            <span class="card-meta" id="chartHint">60 Hz</span>
+          </div>
+          <div class="charts-stack">
+            <div class="chart-box"><canvas id="chartPrimary"></canvas></div>
+            <div class="chart-box"><canvas id="chartSecondary"></canvas></div>
+          </div>
+        </div>
+
+        <!-- Card 3: Tabbed Diagnostic Report & Workspace Fence Sliders -->
+        <div class="card card-inspector">
+          <div class="tabs-bar">
+            <button class="tab-btn active" data-tab="report" type="button">
+              体检报告 <span class="badge" id="eventCountBadge">0</span>
+            </button>
+            <button class="tab-btn" data-tab="fence" type="button">
+              机械臂围栏参数
+            </button>
+          </div>
+
+          <!-- Tab A: Diagnostic Report -->
+          <div class="tab-body active" id="tabReport">
+            <div class="episode-desc" id="episodeDesc"></div>
+            <div class="kpi-grid" id="kpiGrid"></div>
+            <div class="dual-summary" id="dualSummary" hidden></div>
+            <div class="visual-summary" id="visualSummary" hidden></div>
+            <div class="events-list" id="eventsList"></div>
+          </div>
+
+          <!-- Tab B: Real-Time Workspace Fence Sliders -->
+          <div class="tab-body" id="tabFence">
+            <div class="fence-head">
+              <label class="toggle-chip" title="相对原点手持数据（如归零 TUM）默认关闭绝对底座越界告警，可随时手动开启">
+                <input type="checkbox" id="chkWsEnable" checked />
+                <span>启用绝对底座围栏检查</span>
+              </label>
+              <button class="btn-link" id="btnResetFence" type="button">恢复默认</button>
+            </div>
+            <div class="muted-hint" id="wsModeHint">拖动滑块实时更新 3D 安全罩并重算所有越界告警</div>
+            <div class="sliders-grid">
+              <label class="slider-item">
+                <span>最大臂展 <code>max_reach</code></span>
+                <strong id="valMaxReach">0.72 m</strong>
+                <input type="range" id="slMaxReach" min="0.30" max="1.05" step="0.01" value="0.72" />
+              </label>
+              <label class="slider-item">
+                <span>最小内径 <code>min_reach</code></span>
+                <strong id="valMinReach">0.14 m</strong>
+                <input type="range" id="slMinReach" min="0.05" max="0.30" step="0.01" value="0.14" />
+              </label>
+              <label class="slider-item">
+                <span>桌面红线 <code>table_z</code></span>
+                <strong id="valTableZ">0.02 m</strong>
+                <input type="range" id="slTableZ" min="-0.10" max="0.30" step="0.01" value="0.02" />
+              </label>
+              <label class="slider-item">
+                <span>线速度上限 <code>max_vel</code></span>
+                <strong id="valMaxVel">1.25 m/s</strong>
+                <input type="range" id="slMaxVel" min="0.40" max="3.00" step="0.05" value="1.25" />
+              </label>
+              <label class="slider-item">
+                <span>角速度上限 <code>max_ang</code></span>
+                <strong id="valMaxAng">4.5 rad/s</strong>
+                <input type="range" id="slMaxAng" min="1.5" max="10.0" step="0.1" value="4.5" />
+              </label>
+              <label class="slider-item">
+                <span>夹爪行程 <code>gripper_max</code></span>
+                <strong id="valGripMax">85 mm</strong>
+                <input type="range" id="slGripMax" min="40" max="130" step="1" value="85" />
+              </label>
+              <label class="slider-item">
+                <span>双轨漂移阈值 <code>drift_thr</code></span>
+                <strong id="valDriftThr">10.0 mm</strong>
+                <input type="range" id="slDriftThr" min="3" max="25" step="0.5" value="10" />
+              </label>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Playback & Anomaly Timeline -->
+    <footer class="timeline-bar" id="timelineBar">
+      <div class="transport-controls">
+        <button class="icon-btn" id="btnPrev" type="button" title="上一帧 (←)">⏮</button>
+        <button class="icon-btn primary" id="btnPlay" type="button" title="播放/暂停 (Space)">▶</button>
+        <button class="icon-btn" id="btnNext" type="button" title="下一帧 (→)">⏭</button>
+        <select class="speed-select" id="speedSelect" aria-label="播放倍速">
+          <option value="0.25">0.25x</option>
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1.0x</option>
+          <option value="2">2.0x</option>
+        </select>
+      </div>
+
+      <div class="time-readout" id="timeReadout">00.00s / 08.00s</div>
+
+      <div class="scrubber-wrap" id="scrubberWrap">
+        <div class="scrubber-track">
+          <div class="scrubber-progress" id="scrubberProgress"></div>
+          <div class="scrubber-anomalies" id="scrubberAnomalies"></div>
+          <div class="scrubber-thumb" id="scrubberThumb"></div>
+        </div>
+      </div>
+
+      <div class="frame-readout" id="frameReadout">F 000 / 480</div>
+    </footer>
+  </div>
+
+  <!-- Persistent Device 3D Model & Orientation Studio Drawer (Leaves 3D Viewport Visible!) -->
+  <aside class="rig-drawer" id="rigDrawer" hidden>
+    <div class="rig-drawer-head">
+      <div>
+        <h3>🛠️ 设备 3D 模型与姿态标定</h3>
+        <span class="muted-hint">保存后重启后端永久生效，直到下次导入新模型</span>
+      </div>
+      <button class="icon-btn" id="btnCloseRigModal" type="button" title="关闭">✕</button>
+    </div>
+
+    <div class="rig-drawer-body">
+      <div class="rig-section">
+        <div class="rig-sec-title">1. 当前 3D 设备模型</div>
+        <div class="rig-mode-row">
+          <label class="toggle-chip">
+            <input type="radio" name="rigModelType" id="radBuiltinUmi" value="builtin_umi" checked />
+            <span>自动/手持 UMI（动态夹爪）</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="radio" name="rigModelType" id="radBuiltinEgo" value="builtin_ego_camera" />
+            <span>无夹爪双面相机 (Ego)</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="radio" name="rigModelType" id="radCustomMesh" value="custom_mesh" />
+            <span>自定义 3D 模型</span>
+          </label>
+        </div>
+        <div class="rig-upload-row">
+          <label class="btn btn-accent" for="inputCustomModel">📦 导入 .glb / .stl / .obj</label>
+          <input id="inputCustomModel" type="file" accept=".glb,.gltf,.stl,.obj" hidden />
+          <span class="muted-hint mono" id="customModelName">未导入外部模型</span>
+        </div>
+      </div>
+
+      <div class="rig-section">
+        <div class="rig-sec-title">2. 设备参考图对照（最多 2 张，持久化保存）</div>
+        <div class="ref-slots">
+          <div class="ref-slot">
+            <img id="refImg0" alt="参考图 1" hidden />
+            <label class="btn btn-ghost" for="inputRefImg0">上传参考图 1</label>
+            <input id="inputRefImg0" type="file" accept=".jpg,.jpeg,.png,.webp" hidden />
+          </div>
+          <div class="ref-slot">
+            <img id="refImg1" alt="参考图 2" hidden />
+            <label class="btn btn-ghost" for="inputRefImg1">上传参考图 2</label>
+            <input id="inputRefImg1" type="file" accept=".jpg,.jpeg,.png,.webp" hidden />
+          </div>
+        </div>
+      </div>
+
+      <div class="rig-section">
+        <div class="rig-sec-title">3. 固定硬件安装朝向与偏置微调（左侧 3D 实时联动）</div>
+        <div class="muted-hint" style="margin-bottom:6px;">
+          提示：目录同时含 raw 与 merged 时已通过 AX=XB 自动标定外参，此处保持 0° 即可；仅纯裸轨无 merged 时按安装方式选用预设。
+        </div>
+        <div class="quick-rot-row" style="margin-bottom:6px;">
+          <button class="chip-btn" data-mount="0,0,0" type="button" title="AX=XB 自动外参或标准轨默认">默认归零(0°)</button>
+          <button class="chip-btn" data-mount="-90,0,-90" type="button" title="VIVE 底座朝前竖装">后置竖装 A</button>
+          <button class="chip-btn" data-mount="90,0,90" type="button" title="VIVE 底座朝前倒装">后置竖装 B</button>
+          <button class="chip-btn" data-mount="0,0,90" type="button" title="VIVE 顶置平装">顶置平装</button>
+        </div>
+        <div class="quick-rot-row">
+          <button class="chip-btn" data-qrot="x" type="button">Roll +90°</button>
+          <button class="chip-btn" data-qrot="y" type="button">Pitch +90°</button>
+          <button class="chip-btn" data-qrot="z" type="button">Yaw +90°</button>
+          <button class="chip-btn" id="btnZeroRot" type="button">角度归零</button>
+        </div>
+        <div class="sliders-grid">
+          <label class="slider-item">
+            <span>Roll X 旋转</span><strong id="valRigRx">0°</strong>
+            <input type="range" id="slRigRx" min="-180" max="180" step="5" value="0" />
+          </label>
+          <label class="slider-item">
+            <span>Pitch Y 旋转</span><strong id="valRigRy">0°</strong>
+            <input type="range" id="slRigRy" min="-180" max="180" step="5" value="0" />
+          </label>
+          <label class="slider-item">
+            <span>Yaw Z 旋转</span><strong id="valRigRz">0°</strong>
+            <input type="range" id="slRigRz" min="-180" max="180" step="5" value="0" />
+          </label>
+          <label class="slider-item">
+            <span>模型缩放 Scale</span><strong id="valRigScale">1.00x</strong>
+            <input type="range" id="slRigScale" min="0.3" max="2.5" step="0.05" value="1.0" />
+          </label>
+          <label class="slider-item">
+            <span>VIVE 偏置 X (cm)</span><strong id="valRigOx">0.0 cm</strong>
+            <input type="range" id="slRigOx" min="-20" max="20" step="0.5" value="0" />
+          </label>
+          <label class="slider-item">
+            <span>VIVE 偏置 Y (cm)</span><strong id="valRigOy">0.0 cm</strong>
+            <input type="range" id="slRigOy" min="-20" max="20" step="0.5" value="0" />
+          </label>
+          <label class="slider-item">
+            <span>VIVE 偏置 Z (cm)</span><strong id="valRigOz">0.0 cm</strong>
+            <input type="range" id="slRigOz" min="-20" max="20" step="0.5" value="0" />
+          </label>
+        </div>
+      </div>
+
+      <div class="rig-footer">
+        <button class="btn btn-primary" id="btnSaveRig" type="button">💾 永久保存（重启不变）</button>
+        <button class="btn btn-ghost" id="btnResetRig" type="button">恢复默认 UMI</button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

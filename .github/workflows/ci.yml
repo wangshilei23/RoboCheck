@@ -1,0 +1,86 @@
+name: CI & Pages
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Python & JS Parity Tests (Py ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run Python test suite (zero-dep stdlib)
+        run: python -m unittest discover -s tests -v
+
+      - name: Set up Node.js for frontend verification
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check frontend JS syntax & JS/Python diagnostic parity
+        run: |
+          node --check web/js/diagnostics.js
+          node --check web/js/viewer3d.js
+          node --check web/js/charts.js
+          node --check web/js/batch_ui.js
+          node --check web/js/app.js
+          node --input-type=module -e "
+            import fs from 'fs';
+            import { analyzeEpisode } from './web/js/diagnostics.js';
+            const r1 = analyzeEpisode(JSON.parse(fs.readFileSync('web/demos/demo_01_normal_pour.json', 'utf8')));
+            const r2 = analyzeEpisode(JSON.parse(fs.readFileSync('web/demos/demo_02_tracking_faults.json', 'utf8')));
+            const r3 = analyzeEpisode(JSON.parse(fs.readFileSync('web/demos/demo_03_dual_track.json', 'utf8')));
+            if (r1.verdict !== 'PASS' || r1.events.length !== 0) throw new Error('demo_01 mismatch');
+            if (r2.verdict !== 'FAIL' || !r2.events.some(e => e.rule === 'micro_glitch')) throw new Error('demo_02 mismatch');
+            if (r3.verdict !== 'WARN' || !r3.alignment || r3.alignment.ate_rmse_mm > 10) throw new Error('demo_03 mismatch');
+            console.log('JS parity OK:', r1.verdict, r2.verdict, r3.verdict, r3.alignment.ate_rmse_mm.toFixed(2) + 'mm');
+          "
+
+  deploy-pages:
+    name: Deploy Static 3D Sandbox to GitHub Pages
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload web/ artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "web"
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
