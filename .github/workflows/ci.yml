@@ -26,10 +26,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -37,7 +37,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Set up Node.js for frontend verification
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -60,27 +60,33 @@ jobs:
             console.log('JS parity OK:', r1.verdict, r2.verdict, r3.verdict, r3.alignment.ate_rmse_mm.toFixed(2) + 'mm');
           "
 
-  deploy-pages:
-    name: Deploy Static 3D Sandbox to GitHub Pages
+  build-pages:
+    name: Build Static 3D Sandbox Artifact
     needs: test
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload web/ artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: "web"
+
+  deploy-pages:
+    name: Deploy Static 3D Sandbox to GitHub Pages
+    needs: build-pages
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
-
-      - name: Upload web/ artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: "web"
-
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
