@@ -464,6 +464,55 @@ class TestResumableBatchQueue(unittest.TestCase):
             after_files = sorted(p.relative_to(src_dir).as_posix() for p in src_dir.rglob("*"))
             self.assertEqual(before_files, after_files)
 
+    def test_dual_arm_single_side_missing_video_flagged_fail(self):
+        """Dual-arm session with right video present and left RGB_Images empty must FAIL with missing_video."""
+        frames = [
+            Frame(t=i / 60.0, pos=[0.0, 0.0, 0.0], quat=[0.0, 0.0, 0.0, 1.0], gripper_mm=50.0)
+            for i in range(30)
+        ]
+        ep = Episode(
+            episode_id="dual_miss_left_vid",
+            title="Dual Miss Left Video",
+            description="",
+            fps_pose=60.0,
+            video_file=None,
+            secondary_video_file="right_hand/RGB_Images/video.mp4",
+            is_dual_arm=True,
+            device_mode="handheld_umi",
+            frames=frames,
+            secondary_frames=frames,
+        )
+        ep.workspace.workspace_check_enabled = False
+        rep = analyze_episode(ep, enable_visual_verify=False)
+        self.assertEqual(rep.verdict, "FAIL")
+        mv = [e for e in rep.events if e.rule == "missing_video"]
+        self.assertEqual(len(mv), 1)
+        self.assertEqual(mv[0].arm, "left")
+        self.assertIn("视频文件缺失", mv[0].message)
+
+    def test_batch_video_completeness_flags_outlier_without_false_alarm_on_pose_only(self):
+        """In a video-paired batch (3/4 have videos), the 1 session missing video must FAIL with missing_video."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = Path(tmp) / "video_batch"
+            cache_dir = Path(tmp) / "cache"
+            for i in range(4):
+                sdir = src_dir / f"sess_{i:02d}"
+                _write_clean_csv(sdir / "pose.csv", n=30)
+                if i < 3:
+                    (sdir / "video.mp4").write_bytes(b"mp4-stub")
+
+            qm = BatchQueueManager(cache_root=cache_dir)
+            qm.enable_visual_verify = False
+            qm.scan_folder(src_dir, max_episodes=100)
+            qm.start()
+            while qm.is_running():
+                time.sleep(0.02)
+            st = qm.get_status()
+            by_id = {it["episode_id"]: it for it in st["items"]}
+            self.assertEqual(by_id["sess_03"]["verdict"], "FAIL")
+            self.assertIn("missing_video", by_id["sess_03"]["top_issues"])
+            self.assertEqual(by_id["sess_00"]["verdict"], "PASS")
+
 
 class TestLocalHttpServer(unittest.TestCase):
     def test_end_to_end_server_api_and_video_range(self):

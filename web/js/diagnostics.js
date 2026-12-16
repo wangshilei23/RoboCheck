@@ -685,6 +685,59 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
     secondarySeries = secRep.series;
   }
 
+  // Video file completeness check (always flag dual-arm single-side missing video;
+  // also flag missing video when batch expects videos via episode.expect_video)
+  const tFirst = Number.isFinite(frames[0].t) ? frames[0].t : 0;
+  const tLast = Number.isFinite(frames[n - 1].t) ? frames[n - 1].t : tFirst;
+  const hasPrimVid = Boolean(episode.video_file || episode.video_url);
+  const hasSecVid = Boolean(episode.secondary_video_file || episode.secondary_video_url);
+  const expectVid = Boolean(episode.expect_video);
+  if (isDualArm) {
+    if (hasPrimVid !== hasSecVid) {
+      const missArm = !hasPrimVid ? "left" : "right";
+      const missTag = !hasPrimVid ? "[左手]" : "[右手]";
+      const otherZh = !hasPrimVid ? "右手" : "左手";
+      events.push({
+        rule: "missing_video",
+        severity: "error",
+        t_start: tFirst,
+        t_end: tLast,
+        frame_start: 0,
+        frame_end: Math.max(0, n - 1),
+        peak_value: 1,
+        unit: "files",
+        message: `${missTag} 视频文件缺失（仅${otherZh}存在视频，疑似采集或回传不完整）`,
+        arm: missArm,
+      });
+    } else if (expectVid && !hasPrimVid && !hasSecVid) {
+      events.push({
+        rule: "missing_video",
+        severity: "error",
+        t_start: tFirst,
+        t_end: tLast,
+        frame_start: 0,
+        frame_end: Math.max(0, n - 1),
+        peak_value: 2,
+        unit: "files",
+        message: "视频文件缺失（双路视频均未找到，本批多数会话均含视频，疑似回传残缺）",
+        arm: "main",
+      });
+    }
+  } else if (expectVid && !hasPrimVid) {
+    events.push({
+      rule: "missing_video",
+      severity: "error",
+      t_start: tFirst,
+      t_end: tLast,
+      frame_start: 0,
+      frame_end: Math.max(0, n - 1),
+      peak_value: 1,
+      unit: "files",
+      message: "视频文件缺失（未找到配对视频文件，本批多数会话均含视频，疑似回传残缺）",
+      arm: "main",
+    });
+  }
+
   // Merge server-side FFmpeg visual-pose cross-verification results if present
   let visualSummary = null;
   if (episode.server_report) {
@@ -693,6 +746,12 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
     for (const sev of srvEvents) {
       if (sev.rule === "video_black_frame" || sev.rule === "video_frozen") {
         events.push({ ...sev });
+        continue;
+      }
+      if (sev.rule === "missing_video") {
+        if (!events.some((ev) => ev.rule === "missing_video")) {
+          events.push({ ...sev });
+        }
         continue;
       }
       if (!sev.visual_check) continue;

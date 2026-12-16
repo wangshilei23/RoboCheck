@@ -30,6 +30,7 @@ const RULE_LABELS = {
   invalid_numeric: "NaN异常",
   video_black_frame: "视频黑帧",
   video_frozen: "视频卡死",
+  missing_video: "视频文件缺失",
 };
 
 const REVIEW_LABELS = {
@@ -743,10 +744,20 @@ export class BatchWorkbench {
       ep.has_gripper = Boolean(ep.has_gripper || rightEp.has_gripper);
       ep.primary_label = "left_hand";
       ep.secondary_label = "right_hand";
+      ep.secondary_video_file = meta.secVideoFile ? meta.secVideoFile.name : null;
       ep.secondary_fps_pose = rightEp.fps_pose;
       ep.secondary_frames = rightEp.frames;
       ep.duration_s = Math.max(ep.duration_s || 0, rightEp.duration_s || 0);
       ep.description = `双臂协同会话（左手 ${ep.frames.length} 帧 + 右手 ${rightEp.frames.length} 帧 @ ${ep.fps_pose} Hz · ${useRaw ? "裸轨 + AX=XB 自动外参" : "归零标准轨"}）`;
+    }
+    ep.video_file = meta.videoFile ? meta.videoFile.name : ep.video_file || null;
+    const totalEntries = this._browserEntries.size;
+    if (totalEntries >= 2) {
+      let withVid = 0;
+      for (const m of this._browserEntries.values()) {
+        if (m.videoFile || m.secVideoFile) withVid++;
+      }
+      ep.expect_video = withVid / totalEntries >= 0.5;
     }
     return { ep, videoUrl: meta.videoUrl, secVideoUrl: meta.secVideoUrl || null };
   }

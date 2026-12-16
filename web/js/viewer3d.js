@@ -952,7 +952,7 @@ export class TrajectoryViewer3D {
     }
 
     for (const ev of report.events) {
-      if (ev.rule === "video_black_frame" || ev.rule === "video_frozen") continue;
+      if (ev.rule === "video_black_frame" || ev.rule === "video_frozen" || ev.rule === "missing_video") continue;
       const isRight = ev.arm === "right";
       if (isRight && !showR) continue;
       if (!isRight && !showL) continue;

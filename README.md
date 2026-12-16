@@ -4,7 +4,7 @@
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-10b981.svg)](https://wangshilei23.github.io/RoboCheck/)
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-38bdf8.svg)](pyproject.toml)
 [![Zero-Dep Core](https://img.shields.io/badge/Core-Zero%20Dependencies-0ea5e9.svg)](pyproject.toml)
-[![Tests](https://img.shields.io/badge/Tests-33%20Passed-22c55e.svg)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-35%20Passed-22c55e.svg)](tests/)
 [![Frontend](https://img.shields.io/badge/Web-Three.js%20%2B%20GitHub%20Pages-a855f7.svg)](web/)
 
 **面向具身智能数据采集（UMI / Ego / 机械臂遥操）的本地只读 3D 轨迹批量质检、手眼自动外参标定与视位交叉验证工作台。**
@@ -15,12 +15,12 @@
 
 ---
 
-## 界面预览（内置合成样例）
+## 界面预览
 
-### 1. 单条 3D 复核：加粗 `Line2` 轨迹 + 同步视频 + 多源遥测 + 实时安全围栏
+### 1. 单条 3D 复核：双臂 200Hz 加粗 `Line2` 裸轨 + `AX=XB` 自动外参对齐 + 视位交叉验证（视频画面已脱敏）
 ![RoboCheck 3D Inspector](docs/assets/demo_inspector_3d.png)
 
-### 2. 批量质检队列：100 条安全上限 + 随时暂停/断点续检 + 坏片自动置顶
+### 2. 批量质检队列：100 条安全上限 + 随时暂停/断点续检 + 坏片自动置顶（内置合成队列）
 ![RoboCheck Batch QA Queue](docs/assets/demo_batch_queue.png)
 
 ---
@@ -40,7 +40,7 @@
 | **📊 批量流式质检队列** | 产线一天采数百上千条，肉眼逐条回放根本看不过来 | 递归扫描任意目录自动发现 `TUM .txt / CSV / JSON / JSONL / HDF5 / LeRobot`，自动合并左右手双臂会话、自动跨同会话兄弟相机节点配对视频并跳过 `.tmp.` 残片；默认 **100 条安全上限**，支持**随时暂停 & 断点续检**、`FAIL → WARN → PASS` 自动置顶、人工复核打标与 `batch_manifest.json` 导出 |
 | **🤖 三类设备形态自适应** | 机械臂、手持 UMI 与无夹爪 Ego 相机混测时容易疯狂误报越界/夹爪异常 | 自动识别 **`robot_arm`（固定底座机械臂）**、**`handheld_umi`（单/双臂手持 UMI）**、**`ego_camera`（无夹爪自由空间 6DoF 相机）**，自动开关机械臂底座围栏与夹爪检测，无夹爪模式自动切换角速度遥测曲线与双面相机 3D 造型 |
 | **🧭 `AX=XB` 手眼外参自动标定** | 裸轨保留了真实空间坐标和双手间距，但传感器安装外参未对齐导致朝向错乱 | 纯标准库实现多跨度本体相对旋转向量求解（$\vec{\omega}_{\text{raw}} = R_{\text{ext}}\,\vec{\omega}_{\text{merged}}$），无需依赖第 0 帧手势或房间朝向，跨会话通用自动对齐 VIVE Tracker → UMI 夹爪硬件外参（合成真值残差 `<0.01°`），同时支持在设备工作室手动选用安装预设 |
-| **🔍 小毛刺检测 + FFmpeg 视位交叉验证** | 单靠步长/速度阈值难以区分 10mm 光学定位毛刺与人手快速平滑动作 | 结合 **局部线性预测残差（7~50mm）+ 非物理加速度尖峰（>28 m/s²）** 检出 1~2 帧微跳变且人手快动作 0 误报；本地模式下结合 FFmpeg 局部抽帧像素帧差（MAD）交叉核验轨迹突变，自动标出「实锤定位故障 / 画面同步运动 / 同步静止停顿」及视频黑帧/画面卡死 |
+| **🔍 小毛刺检测 + FFmpeg 视位交叉验证** | 单靠步长/速度阈值难以区分 10mm 光学定位毛刺与人手快速平滑动作，且漏传视频的残片易混入训练集 | 结合 **局部线性预测残差（7~50mm）+ 非物理加速度尖峰（>28 m/s²）** 检出 1~2 帧微跳变且人手快动作 0 误报；自动拦截**双臂缺失单侧视频或批次漏传视频（`missing_video`）**；本地模式下结合 FFmpeg 局部抽帧像素帧差（MAD）交叉核验轨迹突变，自动标出「实锤定位故障 / 画面同步运动 / 同步静止停顿」及视频黑帧/画面卡死 |
 | **📐 双轨 SE(3) 精度评估** | 视觉定位与动捕真值坐标系未对齐，无法量化毫米级误差与漂移段 | 纯标准库实现 **Horn 单位四元数 + 4×4 Jacobi 特征值** 刚体配准（`det(R)=+1`），输出 `ATE RMSE / Median / P95 / Max` 与 `RPE` 毫米指标，并在 3D 视图中渲染绿→黄→红误差热力轨 |
 | **🧊 Three.js 3D 沙盘与设备工作室** | 2D 画面难以察觉三维超臂展、压桌面、姿态反转或双臂空间错位 | Three.js 加粗 `Line2` 全程/已走进度轨 + 双路同步鱼眼视频 + 同步遥测曲线锁定回放；支持实时拖动安全围栏滑块联动重算，支持导入自定义 `.glb / .gltf / .stl / .obj` 3D 模型与 2 张参考图并持久化保存 |
 | **🎬 只读 FFmpeg 转码缓存** | 采集端 MJPG / `mp4v` 视频在浏览器 `<video>` 无法播放或无法拖拽 | 后端按需探测编码，不兼容时自动转码为 H.264 `yuv420p` + `faststart` 落入独立缓存，支持 HTTP `206` 分段拖拽 |
@@ -110,7 +110,7 @@ python -m robocheck mock --out web/demos
 | **480 帧**双轨 Horn/Umeyama SE(3) 配准与 ATE/RPE 评估 | **~2.0 ms**（原始 `97.7mm` → 配准后 `6.58mm` RMSE） |
 | 任意 3D 外参 **`AX=XB` 手眼标定**恢复精度（Python & JS 双端一致） | **< 0.01°**（独立于第 0 帧姿态与房间朝向） |
 | **100 条**嵌套目录批量全量质检（24,000 帧 + 逐条原子落盘） | **~1.05 s** |
-| 自动化测试套件（Python 单测 + 后台服务守护 + FFmpeg 视位验证 + HTTP 206 + JS 一致性） | **33 / 33 PASS**（纯 `unittest` 零依赖可跑） |
+| 自动化测试套件（Python 单测 + 后台服务守护 + 缺视频拦截 + FFmpeg 视位验证 + HTTP 206 + JS 一致性） | **35 / 35 PASS**（纯 `unittest` 零依赖可跑） |
 
 运行全部测试：
 
@@ -142,7 +142,7 @@ RoboCheck/
 │   ├── js/                  # diagnostics.js / viewer3d.js / charts.js / batch_ui.js / app.js
 │   └── demos/               # 3 组内置合成演示样例（JSON + 轻量 H.264 MP4）
 ├── docs/assets/             # 纯合成样例展示截图（用于 README）
-├── tests/                   # 33 项单元测试、后台守护、FFmpeg 视位交叉验证与 HTTP/队列全链路测试
+├── tests/                   # 35 项单元测试、后台守护、缺视频拦截、FFmpeg 视位验证与 HTTP/队列全链路测试
 ├── .github/workflows/ci.yml # Python 3.9/3.12 + Node JS 一致性 CI & GitHub Pages 自动部署
 └── profile.example.json     # 自定义列名与时间单位映射模板
 ```

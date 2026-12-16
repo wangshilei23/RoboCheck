@@ -33,6 +33,7 @@ const RULE_TITLES = {
   invalid_numeric: "数值 NaN/Inf 异常",
   video_black_frame: "视频黑帧异常",
   video_frozen: "视频画面卡死冻结",
+  missing_video: "视频文件缺失",
 };
 
 const state = {
@@ -283,7 +284,10 @@ function configureVideoSlot(videoEl, statusEl, url) {
     videoEl.load();
     videoEl.hidden = true;
     statusEl.hidden = false;
-    statusEl.textContent = "该路未配对视频（纯 3D 位姿模式正常回放）";
+    statusEl.textContent =
+      state.episode?.is_dual_arm || state.episode?.expect_video
+        ? "⚠️ 视频文件缺失（未找到该路配对视频，已按纯 3D 位姿回放）"
+        : "该路未配对视频（纯 3D 位姿模式正常回放）";
     return false;
   }
 

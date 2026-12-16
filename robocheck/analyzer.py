@@ -211,6 +211,7 @@ def analyze_episode(
     workspace: Optional[WorkspaceSpec] = None,
     config: Optional[DiagnosticConfig] = None,
     enable_visual_verify: bool = False,
+    expect_video: bool = False,
 ) -> DiagnosticReport:
     """Run all tracking, kinematic, workspace safety, dual-track, dual-arm, and optional visual-pose checks."""
     ws = workspace or episode.workspace or WorkspaceSpec()
@@ -610,6 +611,62 @@ def analyze_episode(
             ev.message = f"[右手] {ev.message}"
             events.append(ev)
         secondary_series = sec_rep.series
+
+    # Video file completeness check (always flag dual-arm single-side missing video;
+    # also flag missing videos inside a video-paired batch when expect_video=True)
+    t_first = frames[0].t if _is_frame_finite(frames[0]) else 0.0
+    t_last = frames[-1].t if _is_frame_finite(frames[-1]) else t_first
+    has_prim_vid = bool(episode.video_file)
+    has_sec_vid = bool(episode.secondary_video_file)
+    if episode.is_dual_arm:
+        if has_prim_vid != has_sec_vid:
+            miss_arm = "left" if not has_prim_vid else "right"
+            miss_tag = "[左手]" if not has_prim_vid else "[右手]"
+            other_zh = "右手" if not has_prim_vid else "左手"
+            events.append(
+                DiagnosticEvent(
+                    rule="missing_video",
+                    severity="error",
+                    t_start=t_first,
+                    t_end=t_last,
+                    frame_start=0,
+                    frame_end=max(0, n - 1),
+                    peak_value=1.0,
+                    unit="files",
+                    message=f"{miss_tag} 视频文件缺失（仅{other_zh}存在视频，疑似采集或回传不完整）",
+                    arm=miss_arm,
+                )
+            )
+        elif expect_video and not has_prim_vid and not has_sec_vid:
+            events.append(
+                DiagnosticEvent(
+                    rule="missing_video",
+                    severity="error",
+                    t_start=t_first,
+                    t_end=t_last,
+                    frame_start=0,
+                    frame_end=max(0, n - 1),
+                    peak_value=2.0,
+                    unit="files",
+                    message="视频文件缺失（双路视频均未找到，本批多数会话均含视频，疑似回传残缺）",
+                    arm="main",
+                )
+            )
+    elif expect_video and not has_prim_vid:
+        events.append(
+            DiagnosticEvent(
+                rule="missing_video",
+                severity="error",
+                t_start=t_first,
+                t_end=t_last,
+                frame_start=0,
+                frame_end=max(0, n - 1),
+                peak_value=1.0,
+                unit="files",
+                message="视频文件缺失（未找到配对视频文件，本批多数会话均含视频，疑似回传残缺）",
+                arm="main",
+            )
+        )
 
     # Optional FFmpeg Visual-Pose Cross-Verification on local videos
     visual_summary: Optional[Dict[str, Any]] = None

@@ -206,6 +206,16 @@ class BatchQueueManager:
         }
         _atomic_write_json(self._state_path(), payload)
 
+    def _batch_expects_video_locked(self) -> bool:
+        total = len(self.items_by_id)
+        if total < 2:
+            return False
+        with_vid = sum(
+            1 for it in self.items_by_id.values()
+            if it.video_path or it.secondary_video_path
+        )
+        return (with_vid / float(total)) >= 0.5
+
     def _inspect_single_item(self, episode_id: str) -> Dict[str, Any]:
         with self._lock:
             item = self.items_by_id.get(episode_id)
@@ -217,6 +227,7 @@ class BatchQueueManager:
             ws = self.workspace
             cfg = self.config
             prof = self.profile
+            expect_video = self._batch_expects_video_locked()
 
         try:
             ep = load_discovered_episode(item, profile=prof)
@@ -225,6 +236,7 @@ class BatchQueueManager:
                 workspace=ws,
                 config=cfg,
                 enable_visual_verify=self.enable_visual_verify,
+                expect_video=expect_video,
             )
             report.save_json(self._report_path(episode_id), include_series=False)
 
@@ -344,12 +356,14 @@ class BatchQueueManager:
         with self._lock:
             item = self.items_by_id.get(episode_id)
             prof = self.profile
+            expect_video = self._batch_expects_video_locked()
         if item is None:
             raise KeyError(f"未知会话 ID: {episode_id}")
         has_raw = bool(item.raw_pose_path)
         active_source = "raw" if ((pose_source in ("raw", "auto")) and has_raw) else "merged"
         ep = load_discovered_episode(item, profile=prof, pose_source=active_source)
         payload = ep.to_dict()
+        payload["expect_video"] = expect_video
         payload["available_sources"] = ["raw", "merged"] if has_raw else ["merged"]
         payload["active_source"] = active_source
         if active_source == "raw":
