@@ -14,13 +14,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from robocheck.analyzer import DiagnosticConfig, analyze_episode
+from robocheck import __version__
+from robocheck.analyzer import DiagnosticConfig, analyze_episode, compute_config_fingerprint
 from robocheck.loaders.discovery import (
     DEFAULT_MAX_EPISODES,
     DiscoveredItem,
@@ -50,6 +52,27 @@ def _dir_hash(root_dir: Path) -> str:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
 
 
+def _file_mtime_ns(path_str: Optional[str]) -> Optional[int]:
+    if not path_str:
+        return None
+    try:
+        return Path(path_str).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _percentile(sorted_vals: List[float], pct: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = (pct / 100.0) * (len(sorted_vals) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = pos - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
 class BatchQueueManager:
     """Thread-safe streaming batch inspection queue with atomic checkpointing."""
 
@@ -60,6 +83,7 @@ class BatchQueueManager:
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._worker: Optional[threading.Thread] = None
+        self._scan_gen: int = 0
 
         self.root_dir: Optional[Path] = None
         self.max_episodes: int = DEFAULT_MAX_EPISODES
@@ -113,6 +137,7 @@ class BatchQueueManager:
         disc = discover_directory(resolved, max_episodes=max_episodes, profile=prof)
 
         with self._lock:
+            self._scan_gen += 1
             self.root_dir = resolved
             self.max_episodes = disc.max_episodes
             self.total_found = disc.total_found
@@ -121,6 +146,9 @@ class BatchQueueManager:
                 MappingProfile.load(resolved / "profile.local.json")
                 if (resolved / "profile.local.json").exists()
                 else MappingProfile()
+            )
+            cfg_fp = compute_config_fingerprint(
+                self.workspace, self.config, enable_visual_verify=self.enable_visual_verify
             )
 
             # Load existing persisted state if this folder was scanned before
@@ -144,17 +172,25 @@ class BatchQueueManager:
                 self.order.append(item.episode_id)
                 self.items_by_id[item.episode_id] = item
                 prev = saved_records.get(item.episode_id)
+                cur_mtime = _file_mtime_ns(item.pose_path)
 
-                # Reuse completed result only if source pose file path & size match
+                # Reuse completed DONE result only if source path, size, mtime, paired videos,
+                # and active diagnostic config fingerprint all match (never reuse ERROR/SYSTEM)
                 reuse = (
                     prev is not None
+                    and prev.get("status") == "DONE"
                     and prev.get("pose_path") == item.pose_path
                     and prev.get("size_bytes") == item.size_bytes
-                    and prev.get("status") in ("DONE", "ERROR")
+                    and cur_mtime is not None
+                    and prev.get("mtime_ns") == cur_mtime
+                    and prev.get("video_path") == item.video_path
+                    and prev.get("secondary_video_path") == item.secondary_video_path
+                    and prev.get("config_fingerprint") == cfg_fp
                 )
                 if reuse:
                     rec = dict(prev)
                     rec["video_path"] = item.video_path
+                    rec["secondary_video_path"] = item.secondary_video_path
                     rec["title"] = item.title
                     rec["rel_path"] = item.rel_path
                     rec["format"] = item.format
@@ -173,14 +209,18 @@ class BatchQueueManager:
                         "video_count": int(bool(item.video_path)) + int(bool(item.secondary_video_path)),
                         "has_gripper": bool(item.gripper_path or item.secondary_gripper_path),
                         "size_bytes": item.size_bytes,
+                        "mtime_ns": cur_mtime,
+                        "config_fingerprint": None,
                         "status": "PENDING",
                         "verdict": None,
                         "health_score": None,
                         "error_count": 0,
                         "warn_count": 0,
+                        "system_notice_count": 0,
                         "frame_count": 0,
                         "duration_s": 0.0,
                         "ate_rmse_mm": None,
+                        "inspect_ms": None,
                         "top_issues": [],
                         "error_message": None,
                         "checked_at": None,
@@ -218,6 +258,7 @@ class BatchQueueManager:
 
     def _inspect_single_item(self, episode_id: str) -> Dict[str, Any]:
         with self._lock:
+            gen = self._scan_gen
             item = self.items_by_id.get(episode_id)
             rec = self.records.get(episode_id)
             if item is None or rec is None:
@@ -227,18 +268,22 @@ class BatchQueueManager:
             ws = self.workspace
             cfg = self.config
             prof = self.profile
+            enable_vis = self.enable_visual_verify
             expect_video = self._batch_expects_video_locked()
+            cfg_fp = compute_config_fingerprint(ws, cfg, enable_visual_verify=enable_vis)
+            report_path = self._report_path(episode_id)
 
+        t0 = time.perf_counter()
         try:
             ep = load_discovered_episode(item, profile=prof)
             report = analyze_episode(
                 ep,
                 workspace=ws,
                 config=cfg,
-                enable_visual_verify=self.enable_visual_verify,
+                enable_visual_verify=enable_vis,
                 expect_video=expect_video,
             )
-            report.save_json(self._report_path(episode_id), include_series=False)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
             unique_rules: List[str] = []
             for ev in report.events:
@@ -246,26 +291,40 @@ class BatchQueueManager:
                     unique_rules.append(ev.rule)
 
             with self._lock:
+                # Discard result cleanly if user switched folders while worker was busy
+                if gen != self._scan_gen or episode_id not in self.records:
+                    return {}
+                report.save_json(report_path, include_series=False)
                 rec = self.records[episode_id]
                 rec["status"] = "DONE"
                 rec["verdict"] = report.verdict
                 rec["health_score"] = report.health_score
                 rec["error_count"] = report.error_count
                 rec["warn_count"] = report.warn_count
+                rec["system_notice_count"] = len(report.system_notices)
                 rec["frame_count"] = report.frame_count
                 rec["duration_s"] = round(report.duration_s, 3)
                 rec["ate_rmse_mm"] = round(report.alignment.ate_rmse_mm, 3) if report.alignment else None
+                rec["inspect_ms"] = elapsed_ms
+                rec["mtime_ns"] = _file_mtime_ns(item.pose_path)
+                rec["config_fingerprint"] = cfg_fp
                 rec["top_issues"] = unique_rules[:5]
                 rec["error_message"] = None
                 rec["checked_at"] = _now_iso()
                 self._persist_locked()
                 return dict(rec)
         except Exception as exc:
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            is_system_err = isinstance(exc, (OSError, TimeoutError, subprocess.SubprocessError))
             with self._lock:
+                if gen != self._scan_gen or episode_id not in self.records:
+                    return {}
                 rec = self.records[episode_id]
-                rec["status"] = "ERROR"
-                rec["verdict"] = "FAIL"
-                rec["health_score"] = 0
+                rec["status"] = "SYSTEM" if is_system_err else "ERROR"
+                rec["verdict"] = None if is_system_err else "FAIL"
+                rec["health_score"] = None if is_system_err else 0
+                rec["inspect_ms"] = elapsed_ms
+                rec["config_fingerprint"] = None
                 rec["error_message"] = str(exc)
                 rec["checked_at"] = _now_iso()
                 self._persist_locked()
@@ -285,7 +344,7 @@ class BatchQueueManager:
 
             if recheck_errors:
                 for eid in self.order:
-                    if self.records[eid]["status"] == "ERROR":
+                    if self.records[eid]["status"] in ("ERROR", "SYSTEM"):
                         self.records[eid]["status"] = "PENDING"
                 self._persist_locked()
 
@@ -330,6 +389,12 @@ class BatchQueueManager:
                 rec["health_score"] = None
                 rec["error_count"] = 0
                 rec["warn_count"] = 0
+                rec["system_notice_count"] = 0
+                rec["frame_count"] = 0
+                rec["duration_s"] = 0.0
+                rec["ate_rmse_mm"] = None
+                rec["inspect_ms"] = None
+                rec["config_fingerprint"] = None
                 rec["top_issues"] = []
                 rec["error_message"] = None
                 rec["checked_at"] = None
@@ -395,6 +460,7 @@ class BatchQueueManager:
             running = sum(1 for x in items if x["status"] == "RUNNING")
             pending = sum(1 for x in items if x["status"] == "PENDING")
             errors_io = sum(1 for x in items if x["status"] == "ERROR")
+            system_err = sum(1 for x in items if x["status"] == "SYSTEM")
             pass_cnt = sum(1 for x in items if x["status"] == "DONE" and x["verdict"] == "PASS")
             warn_cnt = sum(1 for x in items if x["status"] == "DONE" and x["verdict"] == "WARN")
             fail_cnt = sum(1 for x in items if x["status"] == "DONE" and x["verdict"] == "FAIL")
@@ -405,6 +471,9 @@ class BatchQueueManager:
                     rule_counts[r] = rule_counts.get(r, 0) + 1
 
             reviewed = sum(1 for x in items if x.get("review_status") != "unreviewed")
+            cfg_fp = compute_config_fingerprint(
+                self.workspace, self.config, enable_visual_verify=self.enable_visual_verify
+            )
 
             return {
                 "root_dir": str(self.root_dir) if self.root_dir else None,
@@ -412,13 +481,15 @@ class BatchQueueManager:
                 "max_episodes": self.max_episodes,
                 "total_found": self.total_found,
                 "truncated": self.truncated,
+                "config_fingerprint": cfg_fp,
                 "counts": {
                     "total": total,
-                    "checked": done + errors_io,
+                    "checked": done + errors_io + system_err,
                     "done": done,
                     "running": running,
                     "pending": pending,
                     "parse_error": errors_io,
+                    "system_error": system_err,
                     "pass": pass_cnt,
                     "warn": warn_cnt,
                     "fail": fail_cnt,
@@ -435,3 +506,118 @@ class BatchQueueManager:
         status["exported_at"] = _now_iso()
         status["tool"] = "RoboCheck"
         return status
+
+    def export_benchmark(self) -> Dict[str, Any]:
+        """Export strictly desensitized aggregate QA & human-review benchmark metrics.
+
+        Never includes file paths, folder names, episode IDs, titles, or media paths.
+        """
+        with self._lock:
+            items = [dict(self.records[eid]) for eid in self.order]
+            cfg_fp = compute_config_fingerprint(
+                self.workspace, self.config, enable_visual_verify=self.enable_visual_verify
+            )
+
+        done_items = [x for x in items if x.get("status") == "DONE"]
+        err_items = [x for x in items if x.get("status") == "ERROR"]
+        sys_items = [x for x in items if x.get("status") == "SYSTEM"]
+        pend_items = [x for x in items if x.get("status") == "PENDING"]
+
+        pass_cnt = sum(1 for x in done_items if x.get("verdict") == "PASS")
+        warn_cnt = sum(1 for x in done_items if x.get("verdict") == "WARN")
+        fail_cnt = sum(1 for x in done_items if x.get("verdict") == "FAIL")
+
+        total_frames = sum(int(x.get("frame_count") or 0) for x in done_items)
+        total_dur_s = round(sum(float(x.get("duration_s") or 0.0) for x in done_items), 2)
+        latencies = sorted(
+            float(x["inspect_ms"]) for x in done_items if x.get("inspect_ms") is not None
+        )
+
+        # Confusion matrix on completed + human-reviewed episodes:
+        #   Machine positive (flagged) = verdict in ("FAIL", "WARN")
+        #   Human positive (true defect) = review_status in ("rejected", "needs_repair")
+        tp = fp = tn = fn = 0
+        for x in done_items:
+            rev = x.get("review_status")
+            if rev not in ("approved", "needs_repair", "rejected"):
+                continue
+            pred_pos = x.get("verdict") in ("FAIL", "WARN")
+            true_pos = rev in ("needs_repair", "rejected")
+            if pred_pos and true_pos:
+                tp += 1
+            elif pred_pos and not true_pos:
+                fp += 1
+            elif not pred_pos and true_pos:
+                fn += 1
+            else:
+                tn += 1
+
+        reviewed_done = tp + fp + tn + fn
+        precision = round((tp / (tp + fp)) * 100.0, 2) if (tp + fp) > 0 else None
+        recall = round((tp / (tp + fn)) * 100.0, 2) if (tp + fn) > 0 else None
+        fpr = round((fp / (fp + tn)) * 100.0, 2) if (fp + tn) > 0 else None
+        agreement = round(((tp + tn) / reviewed_done) * 100.0, 2) if reviewed_done > 0 else None
+
+        rule_counts: Dict[str, int] = {}
+        for x in done_items:
+            for r in x.get("top_issues") or []:
+                rule_counts[r] = rule_counts.get(r, 0) + 1
+        rule_sorted = dict(sorted(rule_counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+        avg_ms = round(sum(latencies) / len(latencies), 2) if latencies else None
+        med_ms = round(_percentile(latencies, 50.0), 2) if latencies else None
+        p95_ms = round(_percentile(latencies, 95.0), 2) if latencies else None
+
+        md_lines = [
+            "### RoboCheck 脱敏质检评测汇总",
+            "",
+            "| 指标 | 数值 |",
+            "| :--- | :--- |",
+            f"| 样本统计（完成 / 解析失败 / 工具异常 / 待检） | {len(done_items)} / {len(err_items)} / {len(sys_items)} / {len(pend_items)} |",
+            f"| 质检结果分布（PASS / WARN / FAIL） | {pass_cnt} / {warn_cnt} / {fail_cnt} |",
+            f"| 总帧数 / 总轨迹时长 | {total_frames:,} 帧 / {total_dur_s:.1f} s |",
+            f"| 单条平均 / 中位 / P95 耗时 | {avg_ms if avg_ms is not None else '-'} ms / {med_ms if med_ms is not None else '-'} ms / {p95_ms if p95_ms is not None else '-'} ms |",
+            f"| 已人工复核样本（TP / FP / TN / FN） | {reviewed_done}（{tp} / {fp} / {tn} / {fn}） |",
+            f"| 异常精确率 (Precision) / 召回率 (Recall) | {f'{precision}%' if precision is not None else 'N/A'} / {f'{recall}%' if recall is not None else 'N/A'} |",
+            f"| 误报率 (FPR) / 人机一致率 | {f'{fpr}%' if fpr is not None else 'N/A'} / {f'{agreement}%' if agreement is not None else 'N/A'} |",
+        ]
+
+        return {
+            "tool": "RoboCheck",
+            "version": __version__,
+            "desensitized": True,
+            "exported_at": _now_iso(),
+            "config_fingerprint": cfg_fp,
+            "counts": {
+                "total_in_queue": len(items),
+                "completed": len(done_items),
+                "parse_error": len(err_items),
+                "system_error": len(sys_items),
+                "pending": len(pend_items),
+                "pass": pass_cnt,
+                "warn": warn_cnt,
+                "fail": fail_cnt,
+                "reviewed_completed": reviewed_done,
+            },
+            "throughput": {
+                "total_frames": total_frames,
+                "total_duration_s": total_dur_s,
+                "measured_items": len(latencies),
+                "avg_inspect_ms": avg_ms,
+                "median_inspect_ms": med_ms,
+                "p95_inspect_ms": p95_ms,
+            },
+            "human_eval": {
+                "reviewed_done_count": reviewed_done,
+                "tp": tp,
+                "fp": fp,
+                "tn": tn,
+                "fn": fn,
+                "precision_pct": precision,
+                "recall_pct": recall,
+                "false_positive_rate_pct": fpr,
+                "agreement_rate_pct": agreement,
+            },
+            "rule_breakdown": rule_sorted,
+            "markdown_table": "\n".join(md_lines),
+        }

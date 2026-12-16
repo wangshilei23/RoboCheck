@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "robocheck"
-version = "0.1.0"
+version = "1.1.0"
 description = "Local read-only 3D trajectory replay, tracking diagnostics, dual-track accuracy evaluation, and robot workspace pre-check workbench for Embodied AI."
 readme = "README.md"
 license = {text = "MIT"}

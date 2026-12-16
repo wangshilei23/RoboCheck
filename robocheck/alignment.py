@@ -32,8 +32,8 @@ class AlignmentResult:
     ate_max_mm: float
     rpe_rmse_mm: float
     rpe_delta_frames: int
-    aligned_positions: List[List[float]]
-    per_frame_error_mm: List[float]
+    aligned_positions: List[Optional[List[float]]]
+    per_frame_error_mm: List[Optional[float]]
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -51,8 +51,14 @@ class AlignmentResult:
             "ate_max_mm": round(self.ate_max_mm, 3),
             "rpe_rmse_mm": round(self.rpe_rmse_mm, 3),
             "rpe_delta_frames": self.rpe_delta_frames,
-            "aligned_positions": [[round(v, 6) for v in p] for p in self.aligned_positions],
-            "per_frame_error_mm": [round(v, 3) for v in self.per_frame_error_mm],
+            "aligned_positions": [
+                [round(v, 6) for v in p] if p is not None else None
+                for p in self.aligned_positions
+            ],
+            "per_frame_error_mm": [
+                round(v, 3) if v is not None else None
+                for v in self.per_frame_error_mm
+            ],
         }
 
 
@@ -217,11 +223,18 @@ def align_se3_rigid(
 
 
 def evaluate_dual_track(episode: Episode, rpe_delta_frames: int = 6) -> Optional[AlignmentResult]:
-    """Align measured trajectory to reference track and compute ATE/RPE in millimeters."""
+    """Align measured trajectory to reference track and compute ATE/RPE in millimeters.
+
+    `aligned_positions` and `per_frame_error_mm` are strictly indexed 1-to-1 with
+    `episode.frames` (length == len(episode.frames)) so missing `ref_pos` or NaN
+    frames never cause index shifting in downstream diagnostics.
+    """
     pairs = [
         (i, f.pos, f.ref_pos)
         for i, f in enumerate(episode.frames)
         if f.ref_pos is not None
+        and len(f.pos) == 3
+        and len(f.ref_pos) == 3
         and all(math.isfinite(v) for v in f.pos)
         and all(math.isfinite(v) for v in f.ref_pos)
     ]
@@ -233,38 +246,50 @@ def evaluate_dual_track(episode: Episode, rpe_delta_frames: int = 6) -> Optional
 
     rot, trans, q_xyzw = align_se3_rigid(meas_pts, ref_pts)
 
-    aligned_positions: List[List[float]] = []
-    errors_mm: List[float] = []
+    total_frames = len(episode.frames)
+    aligned_positions: List[Optional[List[float]]] = [None] * total_frames
+    per_frame_error_mm: List[Optional[float]] = [None] * total_frames
+
+    # Transform every finite frame into the aligned coordinate frame so no frame
+    # ever falls back to raw unaligned coordinates across missing-ref boundaries.
+    for i, f in enumerate(episode.frames):
+        if len(f.pos) == 3 and all(math.isfinite(v) for v in f.pos):
+            rp = _mat3_vec(rot, f.pos)
+            aligned_positions[i] = [rp[0] + trans[0], rp[1] + trans[1], rp[2] + trans[2]]
+
+    valid_aligned: List[List[float]] = []
+    valid_errors_mm: List[float] = []
     raw_sq_sum = 0.0
     sq_sum = 0.0
 
-    for p, q in zip(meas_pts, ref_pts):
+    for idx, p, q in pairs:
         raw_d_mm = _vec_dist(p, q) * 1000.0
         raw_sq_sum += raw_d_mm * raw_d_mm
 
-        rp = _mat3_vec(rot, p)
-        ap = [rp[0] + trans[0], rp[1] + trans[1], rp[2] + trans[2]]
-        aligned_positions.append(ap)
+        ap = aligned_positions[idx]
+        assert ap is not None
+        valid_aligned.append(ap)
 
         d_mm = _vec_dist(ap, q) * 1000.0
-        errors_mm.append(d_mm)
+        per_frame_error_mm[idx] = d_mm
+        valid_errors_mm.append(d_mm)
         sq_sum += d_mm * d_mm
 
-    n = len(errors_mm)
+    n = len(valid_errors_mm)
     raw_ate_rmse_mm = math.sqrt(raw_sq_sum / n)
     ate_rmse_mm = math.sqrt(sq_sum / n)
-    ate_mean_mm = sum(errors_mm) / n
-    sorted_err = sorted(errors_mm)
+    ate_mean_mm = sum(valid_errors_mm) / n
+    sorted_err = sorted(valid_errors_mm)
     ate_median_mm = _percentile(sorted_err, 50.0)
     ate_p95_mm = _percentile(sorted_err, 95.0)
     ate_max_mm = sorted_err[-1]
 
-    # Relative Pose Error (translation delta error over rpe_delta_frames)
+    # Relative Pose Error (translation delta error over rpe_delta_frames on paired frames)
     delta = max(1, min(rpe_delta_frames, n - 1))
     rpe_sq_sum = 0.0
     rpe_count = 0
     for i in range(n - delta):
-        dp_a = [aligned_positions[i + delta][k] - aligned_positions[i][k] for k in range(3)]
+        dp_a = [valid_aligned[i + delta][k] - valid_aligned[i][k] for k in range(3)]
         dp_r = [ref_pts[i + delta][k] - ref_pts[i][k] for k in range(3)]
         rpe_mm = _vec_dist(dp_a, dp_r) * 1000.0
         rpe_sq_sum += rpe_mm * rpe_mm
@@ -291,12 +316,12 @@ def evaluate_dual_track(episode: Episode, rpe_delta_frames: int = 6) -> Optional
         rpe_rmse_mm=rpe_rmse_mm,
         rpe_delta_frames=delta,
         aligned_positions=aligned_positions,
-        per_frame_error_mm=errors_mm,
+        per_frame_error_mm=per_frame_error_mm,
     )
 
 
 # ---------------------------------------------------------------------------
-# AX = XB Hand-Eye Extrinsic Solver (VIVE Tracker -> Gripper Body Rotation)
+# AX = XB Rotation-Only Mounting Alignment (Tracker -> Gripper Body SO(3))
 # ---------------------------------------------------------------------------
 
 def _quat_normalize(q: Sequence[float]) -> List[float]:
@@ -337,14 +362,16 @@ def solve_hand_eye_extrinsic(
     merged_quats: Sequence[Sequence[float]],
     min_angle_deg: float = 8.0,
 ) -> Optional[Dict[str, Any]]:
-    """Solve fixed hardware extrinsic R_ext (Tracker -> UMI) via AX = XB.
+    """Solve fixed mounting rotation R_ext in SO(3) via the AX = XB rotation subproblem.
 
-    Given synchronized raw sensor rotations R_raw(t) and calibrated UMI
-    rotations R_merged(t) = R_const * R_raw(t) * R_ext, body-frame relative
+    Given synchronized raw tracker rotations R_raw(t) and an already-calibrated
+    reference track R_merged(t) = R_const * R_raw(t) * R_ext, body-frame relative
     rotations satisfy:
         dR_merged = R_ext^T * dR_raw * R_ext   <=>   w_raw = R_ext * w_merged
     independent of frame-0 hand pose and world-frame rotation R_const.
 
+    Note: solves pure SO(3) mounting orientation (3-DoF rotation), not lever-arm
+    translation; requires a paired calibrated orientation track.
     Returns dict `{ quat_xyzw, rot_matrix, residual_deg, pairs_used }` or None.
     """
     n = min(len(raw_quats), len(merged_quats))

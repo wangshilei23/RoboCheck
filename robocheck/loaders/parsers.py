@@ -108,6 +108,23 @@ def _normalize_timestamps(
     return scaled
 
 
+def _detect_epoch_t0(
+    raw_ts: List[float],
+    unit: str = "auto",
+    shared_t0: Optional[float] = None,
+) -> Optional[float]:
+    """Return the absolute Unix epoch (seconds) subtracted as t=0, or None if relative."""
+    if not raw_ts:
+        return None
+    if shared_t0 is not None and abs(shared_t0) > 1e5:
+        return float(shared_t0)
+    scaled = _scale_raw_timestamps_no_shift(raw_ts, unit=unit)
+    first_fin = next((t for t in scaled if math.isfinite(t)), None)
+    if first_fin is not None and abs(first_fin) > 1e5:
+        return float(first_fin)
+    return None
+
+
 def _normalize_positions(raw_pos: List[List[float]], unit: str = "auto") -> List[List[float]]:
     if not raw_pos:
         return []
@@ -196,6 +213,7 @@ def _build_episode_from_arrays(
         raise ValueError(f"未解析到有效位姿帧: {episode_id}")
 
     ts = _normalize_timestamps(raw_ts, unit=profile.time_unit, fps_fallback=profile.fps_fallback, shared_t0=shared_t0)
+    epoch_t0_s = _detect_epoch_t0(raw_ts, unit=profile.time_unit, shared_t0=shared_t0)
     pos = _normalize_positions(raw_pos, unit=profile.pos_unit)
     grip = _normalize_grippers(raw_grip, unit=profile.gripper_unit) if has_gripper else [0.0 for _ in pos]
 
@@ -286,6 +304,7 @@ def _build_episode_from_arrays(
         frames=frames,
         device_mode=eff_mode,
         has_gripper=has_gripper,
+        epoch_t0_s=epoch_t0_s,
     )
 
 

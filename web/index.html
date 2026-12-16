@@ -94,6 +94,7 @@
             <button class="btn btn-danger" id="btnBatchPause" type="button" disabled>⏸ 暂停</button>
             <button class="btn btn-ghost" id="btnBatchReset" type="button">🔄 重置未检</button>
             <button class="btn btn-ghost" id="btnBatchExport" type="button">📥 导出验收清单</button>
+            <button class="btn btn-ghost" id="btnBatchBenchmark" type="button" title="导出不含路径/会话名的纯脱敏统计表（耗时、精确率、误报率）">📊 导出脱敏评测</button>
           </div>
           <div class="progress-block">
             <div class="progress-text" id="batchProgressText">已质检 0 / 0 · 未质检 0</div>
@@ -159,8 +160,8 @@
             <button class="chip-btn" data-cam="side" type="button">侧视</button>
           </div>
 
-          <div class="btn-group" id="poseSourceGroup" hidden title="默认使用真实世界坐标裸轨并通过 AX=XB 自动解算手眼外参；可随时切回归零标准轨对照">
-            <button class="chip-btn active" data-source="raw" type="button">裸轨+自动外参</button>
+          <div class="btn-group" id="poseSourceGroup" hidden title="默认使用真实世界坐标裸轨并通过 AX=XB 旋转方程对齐安装朝向；可随时切回归零标准轨对照">
+            <button class="chip-btn active" data-source="raw" type="button">裸轨+旋转对齐</button>
             <button class="chip-btn" data-source="merged" type="button">归零标准轨</button>
           </div>
 

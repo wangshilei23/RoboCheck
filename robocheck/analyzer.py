@@ -7,6 +7,7 @@ CLI batch gating and the browser 3D workbench.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import asdict, dataclass, field
@@ -18,15 +19,21 @@ from robocheck.schema import Episode, Frame, WorkspaceSpec
 from robocheck.visual_verify import cross_verify_arm_video
 
 
+ENGINE_VERSION = "1.1.0"
+
+
 @dataclass
 class DiagnosticConfig:
-    """Rule thresholds for tracking diagnostics & dual-track drift detection."""
+    """Rule thresholds for tracking diagnostics, sampling stability, and visual-pose checks."""
 
     position_jump_m: float = 0.05          # single-step displacement jump (> 5 cm)
     jump_speed_mps: float = 3.0            # instantaneous speed treated as jump (> 3 m/s)
+    jump_min_dist_m: float = 0.015         # minimum step distance (15 mm) for speed-triggered jump (dt-jitter guard)
     micro_glitch_min_m: float = 0.007      # 7 mm minimum residual vs local linear prediction
     micro_glitch_accel_mps2: float = 28.0  # ~2.85g non-physical impulse acceleration
     max_dt_s: Optional[float] = None       # auto: max(0.08, 3.0 / fps_pose)
+    max_drop_rate_warn: float = 0.10       # >10% sustained frame drop -> warn
+    max_drop_rate_error: float = 0.25      # >25% sustained frame drop -> error
     freeze_min_frames: int = 10            # consecutive static frames -> tracking freeze
     freeze_pos_eps_m: float = 0.00005      # 0.05 mm threshold for bit-identical freeze
     freeze_ang_eps_rad: float = 0.0005     # ~0.03 deg rotation threshold
@@ -35,9 +42,30 @@ class DiagnosticConfig:
     drift_threshold_mm: float = 10.0       # dual-track aligned error threshold (mm)
     drift_min_frames: int = 3              # require >=3 consecutive frames to filter noise blips
     rpe_delta_frames: int = 6              # ~0.1s window at 60Hz
+    visual_static_mad: float = 2.2         # MAD below which video snippet is treated as nearly static
+    visual_motion_mad: float = 7.5         # MAD above which video snippet shows strong synchronized motion
+    visual_black_luma: float = 8.0         # mean grayscale brightness below which a frame is black/occluded
+    video_duration_tol_s: float = 0.75     # container duration vs timestamps.csv tolerance
+    video_frame_count_tol: int = 5         # container frame count vs timestamps.csv row count tolerance
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+def compute_config_fingerprint(
+    workspace: Optional[WorkspaceSpec] = None,
+    config: Optional[DiagnosticConfig] = None,
+    enable_visual_verify: bool = False,
+) -> str:
+    """Deterministic short SHA-256 fingerprint for auditability and cache invalidation."""
+    payload = {
+        "engine": ENGINE_VERSION,
+        "workspace": workspace.to_dict() if workspace is not None else None,
+        "config": (config or DiagnosticConfig()).to_dict(),
+        "enable_visual_verify": bool(enable_visual_verify),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:12]
 
 
 @dataclass
@@ -91,6 +119,9 @@ class DiagnosticReport:
     events: List[DiagnosticEvent] = field(default_factory=list)
     alignment: Optional[AlignmentResult] = None
     visual_summary: Optional[Dict[str, Any]] = None
+    skipped_rules: List[Dict[str, str]] = field(default_factory=list)
+    system_notices: List[Dict[str, str]] = field(default_factory=list)
+    config_fingerprint: str = ""
     series: Dict[str, List[Any]] = field(default_factory=dict)
 
     def to_dict(self, include_series: bool = True) -> Dict[str, Any]:
@@ -102,10 +133,13 @@ class DiagnosticReport:
             "duration_s": round(self.duration_s, 4),
             "error_count": self.error_count,
             "warn_count": self.warn_count,
+            "config_fingerprint": self.config_fingerprint,
             "workspace": self.workspace.to_dict(),
             "config": self.config.to_dict(),
             "summary_metrics": self.summary_metrics,
             "events": [e.to_dict() for e in self.events],
+            "skipped_rules": list(self.skipped_rules),
+            "system_notices": list(self.system_notices),
             "alignment": self.alignment.to_dict() if self.alignment is not None else None,
             "visual_summary": self.visual_summary,
         }
@@ -280,8 +314,13 @@ def analyze_episode(
 
     def _effective_pos(idx: int) -> List[float]:
         if alignment is not None and idx < len(alignment.aligned_positions):
-            return alignment.aligned_positions[idx]
+            ap = alignment.aligned_positions[idx]
+            if ap is not None:
+                return ap
         return frames[idx].pos
+
+    pos_dts: List[float] = []
+    min_speed_dt = min(0.002, 0.2 * expected_dt)
 
     for i, f in enumerate(frames):
         t_series.append(round(f.t, 4) if math.isfinite(f.t) else 0.0)
@@ -340,6 +379,7 @@ def analyze_episode(
         if dt > max_dt_s:
             gap_flags.append((i, dt * 1000.0))
             frame_flags[i].append("timestamp_gap")
+        pos_dts.append(dt)
 
         step_dist = _dist3(pos_eval, _effective_pos(i - 1))
         step_ang = _quat_angle_rad(f.quat, prev.quat)
@@ -349,12 +389,15 @@ def analyze_episode(
         lin_speed_series.append(round(lin_speed, 4))
         ang_speed_series.append(round(ang_speed, 4))
 
-        # Position jump vs normal speed overshoot
-        is_jump = (step_dist > cfg.position_jump_m and dt <= max_dt_s) or (lin_speed > cfg.jump_speed_mps)
+        # Position jump vs normal speed overshoot (require jump_min_dist_m on speed
+        # trigger so sub-ms timestamp jitter with tiny displacement never false-alarms)
+        is_jump = (step_dist > cfg.position_jump_m and dt <= max_dt_s) or (
+            lin_speed > cfg.jump_speed_mps and step_dist >= cfg.jump_min_dist_m
+        )
         if is_jump:
             jump_flags.append((i, step_dist * 1000.0))
             frame_flags[i].append("position_jump")
-        elif lin_speed > ws.max_linear_speed_mps:
+        elif lin_speed > ws.max_linear_speed_mps and (dt >= min_speed_dt or step_dist >= 0.008):
             lin_speed_flags.append((i, lin_speed))
             frame_flags[i].append("linear_speed_exceeded")
 
@@ -561,12 +604,65 @@ def analyze_episode(
         )
     )
 
+    # Sampling rate stability & cumulative frame drop rate check
+    finite_ts_list = [f.t for f in frames if _is_frame_finite(f)]
+    actual_span_s = (
+        max(0.0, finite_ts_list[-1] - finite_ts_list[0]) if len(finite_ts_list) >= 2 else 0.0
+    )
+    nominal_hz = episode.fps_pose
+    actual_hz = 0.0
+    drop_rate = 0.0
+    if pos_dts and actual_span_s > 0.0:
+        sorted_dts = sorted(pos_dts)
+        med_dt = sorted_dts[len(sorted_dts) // 2]
+        if med_dt > 1e-6:
+            nominal_hz = 1.0 / med_dt
+        actual_hz = len(pos_dts) / actual_span_s
+        expected_intervals = max(1, int(round(actual_span_s * nominal_hz)))
+        missing_intervals = max(0, expected_intervals - len(pos_dts))
+        drop_rate = missing_intervals / float(expected_intervals)
+        if actual_span_s >= 0.5 and len(pos_dts) >= 10:
+            if drop_rate > cfg.max_drop_rate_error:
+                events.append(
+                    DiagnosticEvent(
+                        rule="sampling_drop_rate",
+                        severity="error",
+                        t_start=finite_ts_list[0],
+                        t_end=finite_ts_list[-1],
+                        frame_start=0,
+                        frame_end=max(0, n - 1),
+                        peak_value=round(drop_rate * 100.0, 2),
+                        unit="%",
+                        message=(
+                            f"位姿采样严重丢帧（丢帧率 {drop_rate * 100.0:.1f}% > {cfg.max_drop_rate_error * 100.0:.0f}%，"
+                            f"实测 {actual_hz:.1f}Hz / 标称 {nominal_hz:.1f}Hz）"
+                        ),
+                    )
+                )
+            elif drop_rate > cfg.max_drop_rate_warn:
+                events.append(
+                    DiagnosticEvent(
+                        rule="sampling_drop_rate",
+                        severity="warn",
+                        t_start=finite_ts_list[0],
+                        t_end=finite_ts_list[-1],
+                        frame_start=0,
+                        frame_end=max(0, n - 1),
+                        peak_value=round(drop_rate * 100.0, 2),
+                        unit="%",
+                        message=(
+                            f"位姿采样丢帧偏高（丢帧率 {drop_rate * 100.0:.1f}% > {cfg.max_drop_rate_warn * 100.0:.0f}%，"
+                            f"实测 {actual_hz:.1f}Hz / 标称 {nominal_hz:.1f}Hz）"
+                        ),
+                    )
+                )
+
     # Dual-track drift alert spans (require >= drift_min_frames to ignore 1-frame noise blips)
     if alignment is not None:
         raw_drift = [
             (i, err_mm)
             for i, err_mm in enumerate(alignment.per_frame_error_mm)
-            if err_mm > cfg.drift_threshold_mm
+            if err_mm is not None and err_mm > cfg.drift_threshold_mm
         ]
         candidate_events = _merge_flagged_runs(
             frames,
@@ -668,8 +764,18 @@ def analyze_episode(
             )
         )
 
-    # Optional FFmpeg Visual-Pose Cross-Verification on local videos
+    # Optional FFmpeg / FFprobe Visual-Pose Cross-Verification on local videos
     visual_summary: Optional[Dict[str, Any]] = None
+    skipped_rules: List[Dict[str, str]] = []
+    system_notices: List[Dict[str, str]] = []
+
+    if not ws.workspace_check_enabled:
+        skipped_rules.append({"rule": "workspace_fence", "reason": "自由空间或相对原点模式，跳过固定机械臂底座围栏检查"})
+    if not episode.has_gripper:
+        skipped_rules.append({"rule": "gripper_out_of_range", "reason": "无夹爪设备形态，跳过夹爪行程检查"})
+    if alignment is None:
+        skipped_rules.append({"rule": "tracking_drift", "reason": "单轨无参考真值，跳过双轨 SE(3) 配准与漂移检查"})
+
     if enable_visual_verify:
         vs_parts: Dict[str, Any] = {}
         # Compute primary trajectory span (to distinguish frozen video from static scene)
@@ -681,39 +787,73 @@ def analyze_episode(
             zs = [p[2] for p in finite_pts]
             prim_span = math.sqrt((max(xs) - min(xs)) ** 2 + (max(ys) - min(ys)) ** 2 + (max(zs) - min(zs)) ** 2)
 
+        prim_dur = actual_span_s if actual_span_s > 0.0 else 0.5
+        prim_energy = [
+            lin_speed_series[i] + 0.25 * ang_speed_series[i]
+            for i in range(min(len(lin_speed_series), len(ang_speed_series)))
+        ]
+
         if episode.video_file:
             extra_p, sum_p = cross_verify_arm_video(
                 Path(episode.video_file),
                 events,
-                duration_s=max(0.5, frames[-1].t - frames[0].t),
+                duration_s=max(0.5, prim_dur),
                 arm=primary_arm_key,
                 trajectory_span_m=prim_span,
+                epoch_t0_s=episode.epoch_t0_s,
+                pose_ts=t_series,
+                pose_energy=prim_energy,
+                static_mad=cfg.visual_static_mad,
+                motion_mad=cfg.visual_motion_mad,
+                black_luma=cfg.visual_black_luma,
+                video_duration_tol_s=cfg.video_duration_tol_s,
+                video_frame_count_tol=cfg.video_frame_count_tol,
             )
             vs_parts[primary_arm_key] = sum_p
+            system_notices.extend(sum_p.get("system_notices", []))
             for ex in extra_p:
                 events.append(DiagnosticEvent(**ex))
 
         if episode.is_dual_arm and episode.secondary_video_file and episode.secondary_frames:
             sec_pts = [f.pos for f in episode.secondary_frames if _is_frame_finite(f)]
+            sec_ts_fin = [f.t for f in episode.secondary_frames if _is_frame_finite(f)]
             sec_span = 0.0
             if sec_pts:
                 xs = [p[0] for p in sec_pts]
                 ys = [p[1] for p in sec_pts]
                 zs = [p[2] for p in sec_pts]
                 sec_span = math.sqrt((max(xs) - min(xs)) ** 2 + (max(ys) - min(ys)) ** 2 + (max(zs) - min(zs)) ** 2)
+            sec_dur_eff = max(0.5, (sec_ts_fin[-1] - sec_ts_fin[0])) if len(sec_ts_fin) >= 2 else 0.5
+            sec_t_series = secondary_series.get("t") if secondary_series else None
+            sec_energy = None
+            if secondary_series and secondary_series.get("linear_speed_mps") and secondary_series.get("angular_speed_rps"):
+                ls = secondary_series["linear_speed_mps"]
+                as_ = secondary_series["angular_speed_rps"]
+                sec_energy = [ls[i] + 0.25 * as_[i] for i in range(min(len(ls), len(as_)))]
             extra_s, sum_s = cross_verify_arm_video(
                 Path(episode.secondary_video_file),
                 events,
-                duration_s=max(0.5, episode.secondary_frames[-1].t - episode.secondary_frames[0].t),
+                duration_s=sec_dur_eff,
                 arm="right",
                 trajectory_span_m=sec_span,
+                epoch_t0_s=episode.secondary_epoch_t0_s or episode.epoch_t0_s,
+                pose_ts=sec_t_series,
+                pose_energy=sec_energy,
+                static_mad=cfg.visual_static_mad,
+                motion_mad=cfg.visual_motion_mad,
+                black_luma=cfg.visual_black_luma,
+                video_duration_tol_s=cfg.video_duration_tol_s,
+                video_frame_count_tol=cfg.video_frame_count_tol,
             )
             vs_parts["right"] = sum_s
+            system_notices.extend(sum_s.get("system_notices", []))
             for ex in extra_s:
                 events.append(DiagnosticEvent(**ex))
 
         if vs_parts:
             visual_summary = vs_parts
+    else:
+        skipped_rules.append({"rule": "visual_verify", "reason": "未启用视频抽帧交叉验证"})
 
     events.sort(key=lambda e: (e.t_start, 0 if e.severity == "error" else 1))
 
@@ -727,19 +867,26 @@ def analyze_episode(
         verdict = "PASS"
 
     health_score = max(0, 100 - error_count * 16 - warn_count * 7)
-    duration_s = max(0.0, frames[-1].t - frames[0].t) if _is_frame_finite(frames[0]) and _is_frame_finite(frames[-1]) else 0.0
+    duration_s = actual_span_s
     if episode.is_dual_arm and episode.secondary_frames and len(episode.secondary_frames) >= 2:
-        sec_dur = max(0.0, episode.secondary_frames[-1].t - episode.secondary_frames[0].t)
-        duration_s = max(duration_s, sec_dur)
+        sec_fin_ts = [f.t for f in episode.secondary_frames if _is_frame_finite(f)]
+        if len(sec_fin_ts) >= 2:
+            duration_s = max(duration_s, max(0.0, sec_fin_ts[-1] - sec_fin_ts[0]))
 
     summary_metrics: Dict[str, Any] = {
         "max_linear_speed_mps": round(max(lin_speed_series) if lin_speed_series else 0.0, 3),
         "max_angular_speed_rps": round(max(ang_speed_series) if ang_speed_series else 0.0, 3),
         "min_reach_m": round(min(reach_series) if reach_series else 0.0, 4),
         "max_reach_m": round(max(reach_series) if reach_series else 0.0, 4),
-        "min_z_m": round(min(_effective_pos(i)[2] for i in range(n) if _is_frame_finite(frames[i])), 4),
+        "min_z_m": round(
+            min((_effective_pos(i)[2] for i in range(n) if _is_frame_finite(frames[i])), default=0.0),
+            4,
+        ),
         "max_gripper_mm": round(max(gripper_series) if gripper_series else 0.0, 2),
         "anomalous_frame_ratio": round(sum(1 for fl in frame_flags if fl) / float(n), 4),
+        "nominal_hz": round(nominal_hz, 2),
+        "actual_hz": round(actual_hz, 2),
+        "drop_rate": round(drop_rate, 4),
     }
     if alignment is not None:
         summary_metrics["ate_rmse_mm"] = round(alignment.ate_rmse_mm, 3)
@@ -756,9 +903,11 @@ def analyze_episode(
         "flags": frame_flags,
     }
     if alignment is not None:
-        series["error_mm"] = [round(v, 3) for v in alignment.per_frame_error_mm]
+        series["error_mm"] = [round(v, 3) if v is not None else None for v in alignment.per_frame_error_mm]
     if secondary_series is not None:
         series["secondary"] = secondary_series
+
+    cfg_fp = compute_config_fingerprint(ws, cfg, enable_visual_verify=enable_visual_verify)
 
     return DiagnosticReport(
         episode_id=episode.episode_id,
@@ -774,5 +923,8 @@ def analyze_episode(
         events=events,
         alignment=alignment,
         visual_summary=visual_summary,
+        skipped_rules=skipped_rules,
+        system_notices=system_notices,
+        config_fingerprint=cfg_fp,
         series=series,
     )

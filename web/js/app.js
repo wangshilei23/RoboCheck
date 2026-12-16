@@ -33,6 +33,11 @@ const RULE_TITLES = {
   invalid_numeric: "数值 NaN/Inf 异常",
   video_black_frame: "视频黑帧异常",
   video_frozen: "视频画面卡死冻结",
+  video_unreadable: "视频无法解码",
+  video_timestamp_mismatch: "视频时长与时间戳不符",
+  video_frame_count_mismatch: "视频帧数与时间戳不符",
+  video_truncated: "视频时长截断",
+  sampling_drop_rate: "位姿采样丢帧率偏高",
   missing_video: "视频文件缺失",
 };
 
@@ -326,10 +331,14 @@ function renderVisualSummary(vs) {
   const confirmed = parts.reduce((s, p) => s + (p.confirmed_glitches || 0), 0);
   const matched = parts.reduce((s, p) => s + (p.motion_matches || 0), 0);
   const pauses = parts.reduce((s, p) => s + (p.static_pauses || 0), 0);
+  const offsetTags = parts
+    .filter((p) => p.offset_method && p.offset_method !== "assumed_zero")
+    .map((p) => `${p.arm === "left" ? "L" : p.arm === "right" ? "R" : ""}${p.time_offset_s >= 0 ? "+" : ""}${Number(p.time_offset_s || 0).toFixed(2)}s (${p.offset_method})`);
+  const offsetNote = offsetTags.length ? ` · 时间对齐 ${offsetTags.join(", ")}` : "";
   els.visualSummary.hidden = false;
   els.visualSummary.innerHTML =
-    `🎬 <strong>视频 vs VIVE 轨迹交叉验证已完成</strong>（${parts.length} 路视频）<br>` +
-    `局部抽帧比对 <strong>${checked}</strong> 处异常：实锤定位故障 <strong>${confirmed}</strong> · 画面同步运动 <strong>${matched}</strong> · 同步静止停顿 <strong>${pauses}</strong>`;
+    `🎬 <strong>视位交叉辅助验证已完成</strong>（${parts.length} 路视频${offsetNote}）<br>` +
+    `局部抽帧比对 <strong>${checked}</strong> 处异常：视位矛盾疑似毛刺/冻结 <strong>${confirmed}</strong> · 画面同步运动 <strong>${matched}</strong> · 同步静止停顿 <strong>${pauses}</strong>`;
 }
 
 function recomputeAndRender() {
@@ -526,7 +535,7 @@ function renderFrameAtTime(t, syncVideo = false) {
 
   const f = frames[idxL];
   const r = state.report;
-  const p = r.alignment && els.chkAligned.checked ? r.alignment.aligned_positions[idxL] : f.pos;
+  const p = (r.alignment && els.chkAligned.checked && r.alignment.aligned_positions[idxL]) || f.pos;
   els.hudPos.textContent = `${p[0].toFixed(3)}, ${p[1].toFixed(3)}, ${p[2].toFixed(3)}`;
 
   if (idxR !== null && state.episode.secondary_frames[idxR]) {
@@ -554,9 +563,14 @@ function renderFrameAtTime(t, syncVideo = false) {
 
   if (r.alignment) {
     const errArr = els.chkAligned.checked ? r.alignment.per_frame_error_mm : r.alignment.raw_per_frame_error_mm;
-    const errVal = errArr[idxL] ?? 0;
-    els.hudErr.textContent = `${errVal.toFixed(2)} mm`;
-    els.hudErr.style.color = errVal > r.config.drift_threshold_mm ? "#f87171" : "#38bdf8";
+    const errVal = errArr[idxL];
+    if (errVal != null && Number.isFinite(errVal)) {
+      els.hudErr.textContent = `${errVal.toFixed(2)} mm`;
+      els.hudErr.style.color = errVal > r.config.drift_threshold_mm ? "#f87171" : "#38bdf8";
+    } else {
+      els.hudErr.textContent = "--";
+      els.hudErr.style.color = "#94a3b8";
+    }
   }
 
   const dur = Math.max(1e-3, state.duration);

@@ -139,12 +139,22 @@ export class TelemetryChart {
     // Data curve (adaptive downsampling for 200Hz multi-thousand-frame trajectories)
     const stride = Math.max(1, Math.floor(this.values.length / 1500));
     ctx.beginPath();
+    let penDown = false;
     for (let i = 0; i < this.values.length; i += stride) {
+      const rawV = this.values[i];
+      if (!Number.isFinite(rawV)) {
+        penDown = false;
+        continue;
+      }
       const x = left + ((this.tSeries[i] - t0) / this.duration) * plotW;
-      const clamped = Math.max(0, Math.min(yMax, this.values[i] || 0));
+      const clamped = Math.max(0, Math.min(yMax, rawV));
       const y = top + plotH * (1 - clamped / yMax);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      if (!penDown) {
+        ctx.moveTo(x, y);
+        penDown = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
     }
     ctx.strokeStyle = this.color;
     ctx.lineWidth = 1.6;
@@ -154,9 +164,10 @@ export class TelemetryChart {
     if (this.threshold != null) {
       ctx.fillStyle = "#ef4444";
       for (let i = 0; i < this.values.length; i += stride) {
-        if (this.values[i] > this.threshold) {
+        const rawV = this.values[i];
+        if (Number.isFinite(rawV) && rawV > this.threshold) {
           const x = left + ((this.tSeries[i] - t0) / this.duration) * plotW;
-          const clamped = Math.max(0, Math.min(yMax, this.values[i]));
+          const clamped = Math.max(0, Math.min(yMax, rawV));
           const y = top + plotH * (1 - clamped / yMax);
           ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
         }

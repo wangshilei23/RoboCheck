@@ -7,9 +7,12 @@
 export const DEFAULT_CONFIG = {
   position_jump_m: 0.05,
   jump_speed_mps: 3.0,
+  jump_min_dist_m: 0.015,
   micro_glitch_min_m: 0.007,
   micro_glitch_accel_mps2: 28.0,
   max_dt_s: null,
+  max_drop_rate_warn: 0.10,
+  max_drop_rate_error: 0.25,
   freeze_min_frames: 10,
   freeze_pos_eps_m: 0.00005,
   freeze_ang_eps_rad: 0.0005,
@@ -234,8 +237,8 @@ export function evaluateDualTrack(episode, rpeDeltaFrames = 6) {
     const f = frames[i];
     if (
       f.ref_pos &&
-      f.pos.every(Number.isFinite) &&
-      f.ref_pos.every(Number.isFinite)
+      Array.isArray(f.pos) && f.pos.length === 3 && f.pos.every(Number.isFinite) &&
+      Array.isArray(f.ref_pos) && f.ref_pos.length === 3 && f.ref_pos.every(Number.isFinite)
     ) {
       pairs.push({ idx: i, pos: f.pos, ref: f.ref_pos });
     }
@@ -246,33 +249,43 @@ export function evaluateDualTrack(episode, rpeDeltaFrames = 6) {
   const refPts = pairs.map((p) => p.ref);
   const { rot, trans, quat } = alignSE3Rigid(measPts, refPts);
 
-  const alignedPositions = [];
-  const rawErrorsMm = [];
-  const errorsMm = [];
+  const alignedPositions = new Array(frames.length).fill(null);
+  const rawErrorsMm = new Array(frames.length).fill(null);
+  const errorsMm = new Array(frames.length).fill(null);
+
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    if (Array.isArray(f.pos) && f.pos.length === 3 && f.pos.every(Number.isFinite)) {
+      const rp = mat3Vec(rot, f.pos);
+      alignedPositions[i] = [rp[0] + trans[0], rp[1] + trans[1], rp[2] + trans[2]];
+    }
+  }
+
+  const validAligned = [];
+  const validErrorsMm = [];
   let rawSqSum = 0;
   let sqSum = 0;
 
   for (let i = 0; i < pairs.length; i++) {
-    const p = measPts[i];
-    const q = refPts[i];
+    const { idx, pos: p, ref: q } = pairs[i];
     const rawMm = dist3(p, q) * 1000;
-    rawErrorsMm.push(rawMm);
+    rawErrorsMm[idx] = rawMm;
     rawSqSum += rawMm * rawMm;
 
-    const rp = mat3Vec(rot, p);
-    const ap = [rp[0] + trans[0], rp[1] + trans[1], rp[2] + trans[2]];
-    alignedPositions.push(ap);
+    const ap = alignedPositions[idx];
+    validAligned.push(ap);
 
     const errMm = dist3(ap, q) * 1000;
-    errorsMm.push(errMm);
+    errorsMm[idx] = errMm;
+    validErrorsMm.push(errMm);
     sqSum += errMm * errMm;
   }
 
-  const n = errorsMm.length;
+  const n = validErrorsMm.length;
   const rawAteRmseMm = Math.sqrt(rawSqSum / n);
   const ateRmseMm = Math.sqrt(sqSum / n);
-  const ateMeanMm = errorsMm.reduce((a, b) => a + b, 0) / n;
-  const sortedErr = errorsMm.slice().sort((a, b) => a - b);
+  const ateMeanMm = validErrorsMm.reduce((a, b) => a + b, 0) / n;
+  const sortedErr = validErrorsMm.slice().sort((a, b) => a - b);
   const ateMedianMm = percentile(sortedErr, 50);
   const ateP95Mm = percentile(sortedErr, 95);
   const ateMaxMm = sortedErr[sortedErr.length - 1];
@@ -282,9 +295,9 @@ export function evaluateDualTrack(episode, rpeDeltaFrames = 6) {
   let rpeCount = 0;
   for (let i = 0; i < n - delta; i++) {
     const dpA = [
-      alignedPositions[i + delta][0] - alignedPositions[i][0],
-      alignedPositions[i + delta][1] - alignedPositions[i][1],
-      alignedPositions[i + delta][2] - alignedPositions[i][2],
+      validAligned[i + delta][0] - validAligned[i][0],
+      validAligned[i + delta][1] - validAligned[i][1],
+      validAligned[i + delta][2] - validAligned[i][2],
     ];
     const dpR = [
       refPts[i + delta][0] - refPts[i][0],
@@ -433,12 +446,16 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
   const freezeRuns = [];
   let freezeStart = null;
 
-  const effPos = (idx) =>
-    alignment && idx < alignment.aligned_positions.length
-      ? alignment.aligned_positions[idx]
-      : frames[idx].pos;
+  const effPos = (idx) => {
+    if (alignment && idx < alignment.aligned_positions.length && alignment.aligned_positions[idx]) {
+      return alignment.aligned_positions[idx];
+    }
+    return frames[idx].pos;
+  };
 
   let minZ = Infinity;
+  const posDts = [];
+  const minSpeedDt = Math.min(0.002, 0.2 * expectedDt);
 
   for (let i = 0; i < n; i++) {
     const f = frames[i];
@@ -504,6 +521,7 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
       gaps.push([i, dt * 1000]);
       frameFlags[i].push("timestamp_gap");
     }
+    posDts.push(dt);
 
     const stepDist = dist3(pEval, effPos(i - 1));
     const stepAng = quatAngleRad(f.quat, prev.quat);
@@ -512,11 +530,13 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
     linSpeedSeries.push(linSpeed);
     angSpeedSeries.push(angSpeed);
 
-    const isJump = (stepDist > cfg.position_jump_m && dt <= maxDtS) || linSpeed > cfg.jump_speed_mps;
+    const isJump =
+      (stepDist > cfg.position_jump_m && dt <= maxDtS) ||
+      (linSpeed > cfg.jump_speed_mps && stepDist >= (cfg.jump_min_dist_m ?? 0.015));
     if (isJump) {
       jumps.push([i, stepDist * 1000]);
       frameFlags[i].push("position_jump");
-    } else if (linSpeed > ws.max_linear_speed_mps) {
+    } else if (linSpeed > ws.max_linear_speed_mps && (dt >= minSpeedDt || stepDist >= 0.008)) {
       linOvers.push([i, linSpeed]);
       frameFlags[i].push("linear_speed_exceeded");
     }
@@ -626,11 +646,55 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
   ));
   events.push(...mergeFlaggedRuns(frames, gripOvers, "gripper_out_of_range", "warn", "mm", (_a, _b, v) => `夹爪读数超出行程（峰值 ${v.toFixed(1)}mm，允许 ${ws.gripper_min_mm.toFixed(0)}~${ws.gripper_max_mm.toFixed(0)}mm）`));
 
+  // Sampling rate stability & cumulative drop rate check
+  const finiteTs = frames.filter(isFrameFinite).map((f) => f.t);
+  const actualSpanS = finiteTs.length >= 2 ? Math.max(0, finiteTs[finiteTs.length - 1] - finiteTs[0]) : 0;
+  let nominalHz = episode.fps_pose || 60.0;
+  let actualHz = 0;
+  let dropRate = 0;
+  if (posDts.length && actualSpanS > 0) {
+    const sortedDts = posDts.slice().sort((a, b) => a - b);
+    const medDt = sortedDts[Math.floor(sortedDts.length / 2)];
+    if (medDt > 1e-6) nominalHz = 1.0 / medDt;
+    actualHz = posDts.length / actualSpanS;
+    const expectedIntervals = Math.max(1, Math.round(actualSpanS * nominalHz));
+    const missingIntervals = Math.max(0, expectedIntervals - posDts.length);
+    dropRate = missingIntervals / expectedIntervals;
+    if (actualSpanS >= 0.5 && posDts.length >= 10) {
+      if (dropRate > (cfg.max_drop_rate_error ?? 0.25)) {
+        events.push({
+          rule: "sampling_drop_rate",
+          severity: "error",
+          t_start: finiteTs[0],
+          t_end: finiteTs[finiteTs.length - 1],
+          frame_start: 0,
+          frame_end: Math.max(0, n - 1),
+          peak_value: Math.round(dropRate * 10000) / 100,
+          unit: "%",
+          message: `位姿采样严重丢帧（丢帧率 ${(dropRate * 100).toFixed(1)}% > ${((cfg.max_drop_rate_error ?? 0.25) * 100).toFixed(0)}%，实测 ${actualHz.toFixed(1)}Hz / 标称 ${nominalHz.toFixed(1)}Hz）`,
+        });
+      } else if (dropRate > (cfg.max_drop_rate_warn ?? 0.10)) {
+        events.push({
+          rule: "sampling_drop_rate",
+          severity: "warn",
+          t_start: finiteTs[0],
+          t_end: finiteTs[finiteTs.length - 1],
+          frame_start: 0,
+          frame_end: Math.max(0, n - 1),
+          peak_value: Math.round(dropRate * 10000) / 100,
+          unit: "%",
+          message: `位姿采样丢帧偏高（丢帧率 ${(dropRate * 100).toFixed(1)}% > ${((cfg.max_drop_rate_warn ?? 0.10) * 100).toFixed(0)}%，实测 ${actualHz.toFixed(1)}Hz / 标称 ${nominalHz.toFixed(1)}Hz）`,
+        });
+      }
+    }
+  }
+
   if (alignment) {
     const rawDrift = [];
     for (let i = 0; i < alignment.per_frame_error_mm.length; i++) {
-      if (alignment.per_frame_error_mm[i] > cfg.drift_threshold_mm) {
-        rawDrift.push([i, alignment.per_frame_error_mm[i]]);
+      const errV = alignment.per_frame_error_mm[i];
+      if (errV != null && errV > cfg.drift_threshold_mm) {
+        rawDrift.push([i, errV]);
       }
     }
     const candidates = mergeFlaggedRuns(
@@ -743,8 +807,16 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
   if (episode.server_report) {
     visualSummary = episode.server_report.visual_summary || null;
     const srvEvents = episode.server_report.events || [];
+    const serverOnlyVideoRules = new Set([
+      "video_black_frame",
+      "video_frozen",
+      "video_unreadable",
+      "video_timestamp_mismatch",
+      "video_frame_count_mismatch",
+      "video_truncated",
+    ]);
     for (const sev of srvEvents) {
-      if (sev.rule === "video_black_frame" || sev.rule === "video_frozen") {
+      if (serverOnlyVideoRules.has(sev.rule)) {
         events.push({ ...sev });
         continue;
       }
@@ -773,20 +845,25 @@ export function analyzeEpisode(episode, workspaceOverride = null, configOverride
   const warnCount = events.filter((e) => e.severity === "warn").length;
   const verdict = errorCount > 0 ? "FAIL" : warnCount > 0 ? "WARN" : "PASS";
   const healthScore = Math.max(0, 100 - errorCount * 16 - warnCount * 7);
-  let durationS = Math.max(0, frames[n - 1].t - frames[0].t);
+  let durationS = actualSpanS;
   if (isDualArm) {
-    const sf = episode.secondary_frames;
-    durationS = Math.max(durationS, sf[sf.length - 1].t - sf[0].t);
+    const sfFin = episode.secondary_frames.filter(isFrameFinite);
+    if (sfFin.length >= 2) {
+      durationS = Math.max(durationS, Math.max(0, sfFin[sfFin.length - 1].t - sfFin[0].t));
+    }
   }
 
   const summaryMetrics = {
     max_linear_speed_mps: Math.max(...linSpeedSeries, 0),
     max_angular_speed_rps: Math.max(...angSpeedSeries, 0),
-    min_reach_m: Math.min(...reachSeries),
+    min_reach_m: reachSeries.length ? Math.min(...reachSeries) : 0,
     max_reach_m: Math.max(...reachSeries, 0),
     min_z_m: Number.isFinite(minZ) ? minZ : 0,
     max_gripper_mm: Math.max(...gripperSeries, 0),
     anomalous_frame_ratio: frameFlags.filter((fl) => fl.length > 0).length / n,
+    nominal_hz: Math.round(nominalHz * 100) / 100,
+    actual_hz: Math.round(actualHz * 100) / 100,
+    drop_rate: Math.round(dropRate * 10000) / 10000,
   };
   if (alignment) {
     summaryMetrics.ate_rmse_mm = alignment.ate_rmse_mm;

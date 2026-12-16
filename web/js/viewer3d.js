@@ -672,7 +672,8 @@ export class TrajectoryViewer3D {
       this.report &&
       this.report.alignment &&
       this.options.useAligned &&
-      idx < this.report.alignment.aligned_positions.length
+      idx < this.report.alignment.aligned_positions.length &&
+      this.report.alignment.aligned_positions[idx]
     ) {
       p = this.report.alignment.aligned_positions[idx];
     }

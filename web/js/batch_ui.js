@@ -30,6 +30,11 @@ const RULE_LABELS = {
   invalid_numeric: "NaN异常",
   video_black_frame: "视频黑帧",
   video_frozen: "视频卡死",
+  video_unreadable: "视频损坏",
+  video_timestamp_mismatch: "视频时长差",
+  video_frame_count_mismatch: "视频帧数差",
+  video_truncated: "视频截断",
+  sampling_drop_rate: "采样丢帧",
   missing_video: "视频文件缺失",
 };
 
@@ -191,6 +196,7 @@ export class BatchWorkbench {
       btnBatchPause: document.getElementById("btnBatchPause"),
       btnBatchReset: document.getElementById("btnBatchReset"),
       btnBatchExport: document.getElementById("btnBatchExport"),
+      btnBatchBenchmark: document.getElementById("btnBatchBenchmark"),
       batchBanner: document.getElementById("batchBanner"),
       batchProgressFill: document.getElementById("batchProgressFill"),
       batchProgressText: document.getElementById("batchProgressText"),
@@ -252,6 +258,9 @@ export class BatchWorkbench {
     this.els.btnBatchPause.addEventListener("click", () => this.pauseQueue());
     this.els.btnBatchReset.addEventListener("click", () => this.resetQueue());
     this.els.btnBatchExport.addEventListener("click", () => this.exportManifest());
+    if (this.els.btnBatchBenchmark) {
+      this.els.btnBatchBenchmark.addEventListener("click", () => this.exportBenchmark());
+    }
 
     this.els.batchFilters.addEventListener("click", (e) => {
       const btn = e.target.closest("[data-filter]");
@@ -722,7 +731,7 @@ export class BatchWorkbench {
       ep.recommended_world_up = "y_up";
       ep.workspace.workspace_check_enabled = false;
       if (ep.device_mode !== "ego_camera") {
-        ep.workspace.name = "Handheld World Pose (裸轨 + 自动手眼外参)";
+        ep.workspace.name = "Handheld World Pose (裸轨 + 旋转朝向对齐)";
       }
     } else if (ep.device_mode === "ego_camera" && ep.frames?.length) {
       const p0 = ep.frames[0].pos;
@@ -748,7 +757,7 @@ export class BatchWorkbench {
       ep.secondary_fps_pose = rightEp.fps_pose;
       ep.secondary_frames = rightEp.frames;
       ep.duration_s = Math.max(ep.duration_s || 0, rightEp.duration_s || 0);
-      ep.description = `双臂协同会话（左手 ${ep.frames.length} 帧 + 右手 ${rightEp.frames.length} 帧 @ ${ep.fps_pose} Hz · ${useRaw ? "裸轨 + AX=XB 自动外参" : "归零标准轨"}）`;
+      ep.description = `双臂协同会话（左手 ${ep.frames.length} 帧 + 右手 ${rightEp.frames.length} 帧 @ ${ep.fps_pose} Hz · ${useRaw ? "裸轨 + AX=XB 旋转对齐" : "归零标准轨"}）`;
     }
     ep.video_file = meta.videoFile ? meta.videoFile.name : ep.video_file || null;
     const totalEntries = this._browserEntries.size;
@@ -768,8 +777,10 @@ export class BatchWorkbench {
     this.renderProgressAndRow(item);
 
     try {
+      const tStart = performance.now();
       const { ep } = await this._loadBrowserEpisodeObj(item.episode_id);
       const report = analyzeEpisode(ep);
+      item.inspect_ms = Math.round((performance.now() - tStart) * 100) / 100;
       const uniqueRules = [];
       for (const ev of report.events) {
         if (!uniqueRules.includes(ev.rule)) uniqueRules.push(ev.rule);
@@ -869,6 +880,10 @@ export class BatchWorkbench {
       it.health_score = null;
       it.error_count = 0;
       it.warn_count = 0;
+      it.frame_count = 0;
+      it.duration_s = 0;
+      it.ate_rmse_mm = null;
+      it.inspect_ms = null;
       it.top_issues = [];
       it.error_message = null;
     }
@@ -960,6 +975,100 @@ export class BatchWorkbench {
     this.onToast("已导出只读批量验收清单 batch_manifest.json");
   }
 
+  _buildBrowserBenchmark() {
+    const items = this.status?.items || [];
+    const doneItems = items.filter((x) => x.status === "DONE");
+    const errItems = items.filter((x) => x.status === "ERROR");
+    const sysItems = items.filter((x) => x.status === "SYSTEM");
+    const pendItems = items.filter((x) => x.status === "PENDING");
+    const passCnt = doneItems.filter((x) => x.verdict === "PASS").length;
+    const warnCnt = doneItems.filter((x) => x.verdict === "WARN").length;
+    const failCnt = doneItems.filter((x) => x.verdict === "FAIL").length;
+    const totalFrames = doneItems.reduce((s, x) => s + (x.frame_count || 0), 0);
+    const totalDur = Math.round(doneItems.reduce((s, x) => s + (x.duration_s || 0), 0) * 100) / 100;
+    const lats = doneItems.map((x) => x.inspect_ms).filter((v) => typeof v === "number").sort((a, b) => a - b);
+    const pct = (arr, p) => (!arr.length ? null : arr[Math.min(arr.length - 1, Math.floor((p / 100) * (arr.length - 1)))]);
+    const avgMs = lats.length ? Math.round((lats.reduce((a, b) => a + b, 0) / lats.length) * 100) / 100 : null;
+    const medMs = pct(lats, 50);
+    const p95Ms = pct(lats, 95);
+    let tp = 0, fp = 0, tn = 0, fn = 0;
+    for (const x of doneItems) {
+      if (!["approved", "needs_repair", "rejected"].includes(x.review_status)) continue;
+      const predPos = x.verdict === "FAIL" || x.verdict === "WARN";
+      const truePos = x.review_status === "needs_repair" || x.review_status === "rejected";
+      if (predPos && truePos) tp++;
+      else if (predPos && !truePos) fp++;
+      else if (!predPos && truePos) fn++;
+      else tn++;
+    }
+    const reviewed = tp + fp + tn + fn;
+    const precision = tp + fp > 0 ? Math.round((tp / (tp + fp)) * 10000) / 100 : null;
+    const recall = tp + fn > 0 ? Math.round((tp / (tp + fn)) * 10000) / 100 : null;
+    const fpr = fp + tn > 0 ? Math.round((fp / (fp + tn)) * 10000) / 100 : null;
+    const agreement = reviewed > 0 ? Math.round(((tp + tn) / reviewed) * 10000) / 100 : null;
+    const ruleBreakdown = {};
+    for (const x of doneItems) {
+      for (const r of x.top_issues || []) ruleBreakdown[r] = (ruleBreakdown[r] || 0) + 1;
+    }
+    return {
+      tool: "RoboCheck",
+      version: "1.1.0",
+      desensitized: true,
+      exported_at: new Date().toISOString(),
+      counts: {
+        total_in_queue: items.length,
+        completed: doneItems.length,
+        parse_error: errItems.length,
+        system_error: sysItems.length,
+        pending: pendItems.length,
+        pass: passCnt,
+        warn: warnCnt,
+        fail: failCnt,
+        reviewed_completed: reviewed,
+      },
+      throughput: {
+        total_frames: totalFrames,
+        total_duration_s: totalDur,
+        measured_items: lats.length,
+        avg_inspect_ms: avgMs,
+        median_inspect_ms: medMs,
+        p95_inspect_ms: p95Ms,
+      },
+      human_eval: {
+        reviewed_done_count: reviewed,
+        tp, fp, tn, fn,
+        precision_pct: precision,
+        recall_pct: recall,
+        false_positive_rate_pct: fpr,
+        agreement_rate_pct: agreement,
+      },
+      rule_breakdown: ruleBreakdown,
+    };
+  }
+
+  async exportBenchmark() {
+    if (!this.status) {
+      this.onToast("当前没有可汇总的质检队列");
+      return;
+    }
+    const payload =
+      this.mode === "server"
+        ? await this._apiGet("/api/batch/benchmark")
+        : this._buildBrowserBenchmark();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "robocheck_benchmark_desensitized.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    const ev = payload.human_eval || {};
+    this.onToast(
+      `已导出脱敏评测汇总（完成 ${payload.counts?.completed || 0} 条 · 复核 ${ev.reviewed_done_count || 0} 条 · 精确率 ${ev.precision_pct ?? "N/A"}% · 误报率 ${ev.false_positive_rate_pct ?? "N/A"}%）`,
+      5000
+    );
+  }
+
   _startServerPolling() {
     this._stopServerPolling();
     this._pollTimer = setInterval(async () => {
@@ -1006,7 +1115,7 @@ export class BatchWorkbench {
     let list = this.status.items.slice();
     if (!ignoreFilter) {
       if (this.filterMode === "pending") list = list.filter((x) => x.status === "PENDING");
-      else if (this.filterMode === "checked") list = list.filter((x) => x.status === "DONE" || x.status === "ERROR");
+      else if (this.filterMode === "checked") list = list.filter((x) => x.status === "DONE" || x.status === "ERROR" || x.status === "SYSTEM");
       else if (this.filterMode === "FAIL") list = list.filter((x) => x.verdict === "FAIL");
       else if (this.filterMode === "WARN") list = list.filter((x) => x.verdict === "WARN");
       else if (this.filterMode === "PASS") list = list.filter((x) => x.verdict === "PASS");
@@ -1087,16 +1196,20 @@ export class BatchWorkbench {
             ? `<span class="st-tag st-done">已质检</span>`
             : it.status === "RUNNING"
               ? `<span class="st-tag st-run">质检中...</span>`
-              : it.status === "ERROR"
-                ? `<span class="st-tag st-err">解析失败</span>`
-                : `<span class="st-tag st-pend">未质检</span>`;
+              : it.status === "SYSTEM"
+                ? `<span class="st-tag st-err">工具异常</span>`
+                : it.status === "ERROR"
+                  ? `<span class="st-tag st-err">解析失败</span>`
+                  : `<span class="st-tag st-pend">未质检</span>`;
 
         const verdictTag =
           it.status === "DONE"
             ? `<span class="v-tag v-${it.verdict.toLowerCase()}">${it.verdict} · ${it.health_score}</span>`
-            : it.status === "ERROR"
-              ? `<span class="v-tag v-fail">ERROR</span>`
-              : `<span class="muted-hint">--</span>`;
+            : it.status === "SYSTEM"
+              ? `<span class="v-tag v-warn">SYSTEM</span>`
+              : it.status === "ERROR"
+                ? `<span class="v-tag v-fail">ERROR</span>`
+                : `<span class="muted-hint">--</span>`;
 
         const issueHtml = it.error_message
           ? `<span class="issue-chip err" title="${it.error_message}">${it.error_message.slice(0, 32)}</span>`

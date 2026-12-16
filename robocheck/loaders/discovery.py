@@ -630,12 +630,12 @@ def _pair_quats_by_timestamp(
     max_dt_s: float = 0.015,
 ) -> Tuple[List[List[float]], List[List[float]]]:
     """Match raw and merged quaternions by nearest relative timestamp in O(N + M)."""
-    if len(raw_frames) == len(merged_frames):
-        return [f.quat for f in raw_frames], [f.quat for f in merged_frames]
     rq: List[List[float]] = []
     mq: List[List[float]] = []
     j = 0
     m = len(merged_frames)
+    if m == 0:
+        return rq, mq
     for rf in raw_frames:
         while j + 1 < m and abs(merged_frames[j + 1].t - rf.t) <= abs(merged_frames[j].t - rf.t):
             j += 1
@@ -718,13 +718,20 @@ def load_discovered_episode(
         )
 
     if not item.is_dual_arm or not item.secondary_pose_path:
-        ep = _load_single_arm(pose_path, fmt, video_path, gripper_path, eff_profile, item.episode_id)
+        single_t0: Optional[float] = None
+        if use_raw and fmt == "tum":
+            t_unit = eff_profile.time_unit if eff_profile else "auto"
+            t_raw = peek_tum_first_timestamp(pose_path, time_unit=t_unit)
+            t_mrg = peek_tum_first_timestamp(Path(item.pose_path), time_unit=t_unit)
+            if t_raw is not None and t_mrg is not None and abs(t_raw - t_mrg) < 60.0:
+                single_t0 = min(t_raw, t_mrg)
+        ep = _load_single_arm(pose_path, fmt, video_path, gripper_path, eff_profile, item.episode_id, shared_t0=single_t0)
         if use_raw:
-            ext = _apply_auto_hand_eye(ep, Path(item.pose_path), fmt, profile)
+            ext = _apply_auto_hand_eye(ep, Path(item.pose_path), fmt, profile, shared_t0=single_t0)
             if ep.device_mode != "ego_camera":
-                ep.workspace.name = "Handheld World Pose (裸轨 + 自动手眼外参)" if ext else "Handheld World Pose (原始裸轨)"
+                ep.workspace.name = "Handheld World Pose (裸轨 + 旋转朝向对齐)" if ext else "Handheld World Pose (原始裸轨)"
             if ext:
-                ep.description += f" · AX=XB 外参已对齐(残差 {ext['residual_deg']:.2f}°)"
+                ep.description += f" · AX=XB 旋转朝向已对齐(残差 {ext['residual_deg']:.2f}°)"
             if "raw-world-pose" not in ep.tags:
                 ep.tags.append("raw-world-pose")
         return ep
@@ -767,7 +774,7 @@ def load_discovered_episode(
         if ext_l or ext_r:
             res_l = f"L:{ext_l['residual_deg']:.2f}°" if ext_l else "L:--"
             res_r = f"R:{ext_r['residual_deg']:.2f}°" if ext_r else "R:--"
-            ext_note = f" · AX=XB 外参已自动对齐({res_l}, {res_r})"
+            ext_note = f" · AX=XB 旋转朝向已对齐({res_l}, {res_r})"
 
     left_ep.is_dual_arm = True
     left_ep.device_mode = "handheld_umi"
@@ -777,6 +784,7 @@ def load_discovered_episode(
     left_ep.secondary_video_file = str(sec_video) if sec_video else None
     left_ep.secondary_fps_pose = right_ep.fps_pose
     left_ep.secondary_frames = right_ep.frames
+    left_ep.secondary_epoch_t0_s = right_ep.epoch_t0_s
     left_ep.title = item.title
     left_ep.duration_s = max(left_ep.duration_s, right_ep.duration_s)
     src_note = f"真实空间裸轨 raw_vive{ext_note}" if use_raw else "归零标准轨 merged"
@@ -787,7 +795,7 @@ def load_discovered_episode(
     if "dual-arm" not in left_ep.tags:
         left_ep.tags.append("dual-arm")
     if use_raw:
-        left_ep.workspace.name = "Handheld World Pose (裸轨 + 自动手眼外参)"
+        left_ep.workspace.name = "Handheld World Pose (裸轨 + 旋转朝向对齐)"
         if "raw-world-pose" not in left_ep.tags:
             left_ep.tags.append("raw-world-pose")
     return left_ep

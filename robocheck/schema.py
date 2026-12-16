@@ -101,6 +101,8 @@ class Episode:
     secondary_video_file: Optional[str] = None
     secondary_fps_pose: Optional[float] = None
     secondary_frames: Optional[List[Frame]] = None
+    epoch_t0_s: Optional[float] = None
+    secondary_epoch_t0_s: Optional[float] = None
     schema_version: str = SCHEMA_VERSION
 
     def to_dict(self) -> Dict[str, Any]:
@@ -125,12 +127,16 @@ class Episode:
             "workspace": self.workspace.to_dict(),
             "frames": [f.to_dict() for f in self.frames],
         }
+        if self.epoch_t0_s is not None:
+            payload["epoch_t0_s"] = round(float(self.epoch_t0_s), 6)
         if self.is_dual_arm and self.secondary_frames is not None:
             payload["secondary_label"] = self.secondary_label or "right_hand"
             payload["secondary_video_file"] = self.secondary_video_file
             payload["secondary_fps_pose"] = self.secondary_fps_pose or self.fps_pose
             payload["secondary_frame_count"] = len(self.secondary_frames)
             payload["secondary_frames"] = [f.to_dict() for f in self.secondary_frames]
+            if self.secondary_epoch_t0_s is not None:
+                payload["secondary_epoch_t0_s"] = round(float(self.secondary_epoch_t0_s), 6)
         return payload
 
     def save_json(self, path: Path) -> Path:
@@ -174,6 +180,8 @@ class Episode:
             secondary_video_file=data.get("secondary_video_file"),
             secondary_fps_pose=float(data["secondary_fps_pose"]) if data.get("secondary_fps_pose") is not None else None,
             secondary_frames=sec_frames,
+            epoch_t0_s=float(data["epoch_t0_s"]) if data.get("epoch_t0_s") is not None else None,
+            secondary_epoch_t0_s=float(data["secondary_epoch_t0_s"]) if data.get("secondary_epoch_t0_s") is not None else None,
             schema_version=str(data.get("schema_version", SCHEMA_VERSION)),
         )
 

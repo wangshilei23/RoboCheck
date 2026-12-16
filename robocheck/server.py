@@ -31,6 +31,9 @@ from robocheck.loaders.discovery import DEFAULT_MAX_EPISODES
 from robocheck.mock_gen import _find_ffmpeg
 
 
+_LOCAL_ORIGIN_RE = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", re.IGNORECASE)
+
+
 def _find_ffprobe() -> Optional[str]:
     found = shutil.which("ffprobe")
     if found:
@@ -213,6 +216,35 @@ class RoboCheckRequestHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
 
+    def _validate_local_post(self) -> bool:
+        """Guard local mutation endpoints against cross-site browser CSRF requests."""
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and not _LOCAL_ORIGIN_RE.match(origin):
+            self._send_json(
+                {"error": f"Forbidden cross-origin request: {origin}"},
+                status=HTTPStatus.FORBIDDEN,
+            )
+            return False
+
+        sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch_site == "cross-site":
+            self._send_json(
+                {"error": "Forbidden cross-site request"},
+                status=HTTPStatus.FORBIDDEN,
+            )
+            return False
+
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        if length > 0:
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                self._send_json(
+                    {"error": f"Unsupported Content-Type: {ctype or '(missing)'}; expected application/json"},
+                    status=HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                )
+                return False
+        return True
+
     def _serve_file_with_range(
         self,
         file_path: Path,
@@ -227,23 +259,39 @@ class RoboCheckRequestHandler(BaseHTTPRequestHandler):
         ctype = content_type or mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
         range_hdr = self.headers.get("Range")
 
-        start, end = 0, total - 1
+        start, end = 0, max(0, total - 1)
         status = HTTPStatus.OK
         if range_hdr:
-            m = re.match(r"bytes=(\d*)-(\d*)", range_hdr.strip())
+            m = re.match(r"^bytes=(\d*)-(\d*)$", range_hdr.strip())
             if m:
-                if m.group(1):
-                    start = int(m.group(1))
-                if m.group(2):
-                    end = min(total - 1, int(m.group(2)))
-                if start >= total or start > end:
+                start_str, end_str = m.group(1), m.group(2)
+                if not start_str and not end_str:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.end_headers()
+                    return
+                if not start_str and end_str:
+                    # RFC 9110 suffix-byte-range-spec: bytes=-500 -> last 500 bytes
+                    suffix = int(end_str)
+                    if suffix <= 0 or total <= 0:
+                        self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                        self.send_header("Content-Range", f"bytes */{total}")
+                        self.end_headers()
+                        return
+                    start = max(0, total - suffix)
+                    end = total - 1
+                else:
+                    start = int(start_str)
+                    end = min(total - 1, int(end_str)) if end_str else (total - 1)
+
+                if total <= 0 or start >= total or start > end:
                     self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
                     self.send_header("Content-Range", f"bytes */{total}")
                     self.end_headers()
                     return
                 status = HTTPStatus.PARTIAL_CONTENT
 
-        length = max(0, end - start + 1)
+        length = 0 if total == 0 else max(0, end - start + 1)
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
@@ -320,6 +368,10 @@ class RoboCheckRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(self.server.queue.export_manifest())
                 return
 
+            if path == "/api/batch/benchmark":
+                self._send_json(self.server.queue.export_benchmark())
+                return
+
             if path == "/api/device_rig":
                 self._send_json(self.server.device_rig.to_public_payload())
                 return
@@ -386,6 +438,9 @@ class RoboCheckRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if not self._validate_local_post():
+            return
 
         try:
             body = self._read_json_body()
