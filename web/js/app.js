@@ -234,6 +234,7 @@ function setViewMode(mode, fromBatch = false) {
 
   if (isBatch) {
     pause();
+    viewer3d.setActive(false);
     els.demoSwitcher.hidden = true;
     els.reviewStrip.hidden = true;
   } else {
@@ -246,7 +247,7 @@ function setViewMode(mode, fromBatch = false) {
       els.reviewStrip.hidden = true;
     }
     requestAnimationFrame(() => {
-      viewer3d.resize();
+      viewer3d.setActive(true);
       chartPrimary.render();
       chartSecondary.render();
     });
@@ -585,6 +586,8 @@ function seekTo(t) {
   renderFrameAtTime(t, true);
 }
 
+let playbackRafId = null;
+
 function play() {
   if (!state.episode || !state.episode.frames.length) return;
   const t0 = state.episode.frames[0].t;
@@ -600,39 +603,48 @@ function play() {
     els.videoRight.playbackRate = state.playbackRate;
     els.videoRight.play().catch(() => {});
   }
+  if (playbackRafId === null) {
+    playbackRafId = requestAnimationFrame(playbackLoop);
+  }
 }
 
 function pause() {
   state.playing = false;
+  if (playbackRafId !== null) {
+    cancelAnimationFrame(playbackRafId);
+    playbackRafId = null;
+  }
   els.btnPlay.textContent = "▶";
   if (state.hasVideoLeft && !els.video.paused) els.video.pause();
   if (state.hasVideoRight && !els.videoRight.paused) els.videoRight.pause();
 }
 
 function playbackLoop(nowMs) {
-  if (state.playing && state.episode && state.episode.frames.length >= 2) {
-    const t0 = state.episode.frames[0].t;
-    const tMax = t0 + state.duration;
-    if (state.hasVideoLeft && !els.video.paused && !els.video.ended && els.video.readyState >= 2) {
-      const tCur = t0 + els.video.currentTime;
-      // Gently keep right video locked within 80ms of left video
-      if (state.hasVideoRight && els.videoRight.readyState >= 2 && Math.abs(els.videoRight.currentTime - els.video.currentTime) > 0.08) {
-        els.videoRight.currentTime = Math.min(els.videoRight.duration || els.video.currentTime, els.video.currentTime);
-      }
-      renderFrameAtTime(tCur, false);
-    } else {
-      const dt = Math.min(0.1, (nowMs - state.lastTickMs) / 1000) * state.playbackRate;
-      const nextT = state.currentT + dt;
-      if (nextT >= tMax) {
-        renderFrameAtTime(tMax, true);
-        pause();
-      } else {
-        renderFrameAtTime(nextT, false);
-      }
+  playbackRafId = null;
+  if (!state.playing || !state.episode || state.episode.frames.length < 2) return;
+  const t0 = state.episode.frames[0].t;
+  const tMax = t0 + state.duration;
+  if (state.hasVideoLeft && !els.video.paused && !els.video.ended && els.video.readyState >= 2) {
+    const tCur = t0 + els.video.currentTime;
+    // Gently keep right video locked within 80ms of left video
+    if (state.hasVideoRight && els.videoRight.readyState >= 2 && Math.abs(els.videoRight.currentTime - els.video.currentTime) > 0.08) {
+      els.videoRight.currentTime = Math.min(els.videoRight.duration || els.video.currentTime, els.video.currentTime);
     }
+    renderFrameAtTime(tCur, false);
+  } else {
+    const dt = Math.min(0.1, (nowMs - state.lastTickMs) / 1000) * state.playbackRate;
+    const nextT = state.currentT + dt;
+    if (nextT >= tMax) {
+      renderFrameAtTime(tMax, true);
+      pause();
+      return;
+    }
+    renderFrameAtTime(nextT, false);
   }
   state.lastTickMs = nowMs;
-  requestAnimationFrame(playbackLoop);
+  if (state.playing) {
+    playbackRafId = requestAnimationFrame(playbackLoop);
+  }
 }
 
 function fileToBase64(file) {
@@ -1238,7 +1250,6 @@ async function bootstrap() {
   if (health && health.default_root) {
     setViewMode("batch");
   }
-  requestAnimationFrame(playbackLoop);
 }
 
 bootstrap();

@@ -42,6 +42,8 @@ class TestDesktopAppShell(unittest.TestCase):
             self.assertTrue(any(a.startswith("--user-data-dir=") for a in cmd))
             self.assertIn("--window-size=1440,900", cmd)
             self.assertIn("--new-window", cmd)
+            self.assertIn("--disable-extensions", cmd)
+            self.assertIn("--disable-background-networking", cmd)
 
     def test_launch_desktop_app_dry_run_creates_profile(self) -> None:
         with tempfile.TemporaryDirectory() as td:

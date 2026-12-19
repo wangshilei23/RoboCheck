@@ -118,7 +118,14 @@ def build_app_launch_cmd(
         "--new-window",
         "--no-first-run",
         "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-sync",
+        "--disable-extensions",
+        "--disable-default-apps",
         "--disable-features=TranslateUI",
+        "--metrics-recording-only",
+        "--no-pings",
     ]
 
 

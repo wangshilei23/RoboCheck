@@ -348,7 +348,7 @@ export class TrajectoryViewer3D {
     const w = Math.max(100, container.clientWidth);
     const h = Math.max(100, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.005, 40);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "default" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
     container.appendChild(this.renderer.domElement);
@@ -358,6 +358,44 @@ export class TrajectoryViewer3D {
     this.controls.dampingFactor = 0.08;
     this.controls.maxDistance = 8.0;
     this.controls.minDistance = 0.1;
+
+    // On-demand rendering state (0% GPU/CPU while idle or on Batch Queue view)
+    this._rafId = null;
+    this._paused = false;
+    this._isInteracting = false;
+    this._dampingTicks = 0;
+    this._prevCamPos = new THREE.Vector3();
+    this._prevCamTgt = new THREE.Vector3();
+    this._renderFrame = this._renderFrame.bind(this);
+    this._onVisibilityChange = () => {
+      if (document.hidden) {
+        if (this._rafId !== null) {
+          cancelAnimationFrame(this._rafId);
+          this._rafId = null;
+        }
+      } else if (!this._paused) {
+        this.requestRender(2);
+      }
+    };
+    document.addEventListener("visibilitychange", this._onVisibilityChange);
+
+    this.controls.addEventListener("change", () => this.requestRender());
+    this.controls.addEventListener("start", () => {
+      this._isInteracting = true;
+      this.requestRender(4);
+    });
+    this.controls.addEventListener("end", () => {
+      this._isInteracting = false;
+      this.requestRender(36);
+    });
+    this.renderer.domElement.addEventListener("wheel", () => this.requestRender(30), { passive: true });
+    this.renderer.domElement.addEventListener(
+      "pointermove",
+      () => {
+        if (this._isInteracting) this.requestRender(4);
+      },
+      { passive: true }
+    );
 
     // Lighting
     this.scene.add(new THREE.AmbientLight(0xe2e8f0, 1.0));
@@ -410,8 +448,7 @@ export class TrajectoryViewer3D {
     this._ro = new ResizeObserver(() => this.resize());
     this._ro.observe(container);
 
-    this._animate = this._animate.bind(this);
-    this._rafId = requestAnimationFrame(this._animate);
+    this.requestRender(2);
   }
 
   _buildRobotBase() {
@@ -625,6 +662,7 @@ export class TrajectoryViewer3D {
       }
     }
     this._syncVisibleRigMesh();
+    this.requestRender(2);
   }
 
   _syncVisibleRigMesh() {
@@ -710,6 +748,7 @@ export class TrajectoryViewer3D {
         .addScaledVector(up, dist * 0.58);
     }
     this.controls.update();
+    this.requestRender(4);
   }
 
   _computeDualSeparation() {
@@ -788,6 +827,7 @@ export class TrajectoryViewer3D {
       .addScaledVector(fwd, -dist)
       .addScaledVector(up, dist * 0.52);
     this.controls.update();
+    this.requestRender(4);
   }
 
   updateWorkspaceFence(ws) {
@@ -856,20 +896,30 @@ export class TrajectoryViewer3D {
     const guideColors = [];
     const walkedColors = [];
     const validPts = [];
+    const sampledFrameIndices = [];
+
+    // Lossless display thinning for very long trajectories (>4000 frames) so integrated GPUs
+    // stay smooth while ALWAYS preserving start, end, and every flagged anomaly frame.
+    const maxDisplayPts = 3600;
+    const stride = frames.length > 4000 ? Math.max(2, Math.ceil(frames.length / maxDisplayPts)) : 1;
 
     for (let i = 0; i < frames.length; i++) {
+      const fl = flags[i] || [];
+      if (stride > 1 && i !== 0 && i !== frames.length - 1 && i % stride !== 0 && fl.length === 0) {
+        continue;
+      }
       const p = this._getDisplayPos(i, armKey);
       if (!p.every(Number.isFinite)) continue;
       positions.push(p[0], p[1], p[2]);
       validPts.push(new THREE.Vector3(p[0], p[1], p[2]));
+      sampledFrameIndices.push(i);
 
       let gCol = guideBaseColor;
       let wCol = walkedBaseColor;
-      if (errSeries && this.options.useHeatmap && i < errSeries.length) {
+      if (errSeries && this.options.useHeatmap && i < errSeries.length && errSeries[i] != null) {
         gCol = errorToHeatmapColor(errSeries[i], driftThr);
         wCol = gCol;
       } else {
-        const fl = flags[i] || [];
         if (fl.some((r) =>
           r === "position_jump" || r === "workspace_reach_exceeded" || r === "table_collision" ||
           r === "angular_spike" || r === "tracking_freeze" || r === "timestamp_gap" || r === "invalid_numeric"
@@ -922,6 +972,7 @@ export class TrajectoryViewer3D {
     walkedLine.renderOrder = 2;
     walkedLine.visible = false;
     walkedLine.userData.maxSegments = Math.max(1, validPts.length - 1);
+    walkedLine.userData.frameIndices = sampledFrameIndices;
     this.trajGroup.add(walkedLine);
 
     // 3. Start (emerald) & End (violet) anchor markers
@@ -1038,6 +1089,7 @@ export class TrajectoryViewer3D {
       this.markersGroup.add(sphere);
       this.markerMeshes.push(sphere);
     }
+    this.requestRender(2);
   }
 
   _updateRigPose(rig, frames, flags, idx, armKey, applyAlign) {
@@ -1079,12 +1131,27 @@ export class TrajectoryViewer3D {
     }
   }
 
+  _segmentsForFrame(walkedLine, frameIdx) {
+    const idxs = walkedLine?.userData?.frameIndices;
+    if (!idxs || !idxs.length) {
+      return Math.min(walkedLine.userData.maxSegments || 1, Math.max(0, frameIdx));
+    }
+    let lo = 0;
+    let hi = idxs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (idxs[mid] <= frameIdx) lo = mid;
+      else hi = mid - 1;
+    }
+    return Math.min(walkedLine.userData.maxSegments || 1, Math.max(0, lo));
+  }
+
   setFrame(idxLeft, idxRight = null) {
     if (!this.episode || !this.episode.frames.length) return;
     const clampedL = Math.max(0, Math.min(this.episode.frames.length - 1, idxLeft));
     this._updateRigPose(this.eeLeft, this.episode.frames, this.report?.series?.flags, clampedL, "left", true);
     if (this.walkedLeftLine) {
-      const segsL = Math.min(this.walkedLeftLine.userData.maxSegments || 1, Math.max(0, clampedL));
+      const segsL = this._segmentsForFrame(this.walkedLeftLine, clampedL);
       this.walkedLeftLine.visible = segsL > 0;
       if (segsL > 0) this.walkedLeftLine.geometry.instanceCount = segsL;
     }
@@ -1100,7 +1167,7 @@ export class TrajectoryViewer3D {
         false
       );
       if (this.walkedRightLine) {
-        const segsR = Math.min(this.walkedRightLine.userData.maxSegments || 1, Math.max(0, clampedR));
+        const segsR = this._segmentsForFrame(this.walkedRightLine, clampedR);
         this.walkedRightLine.visible = segsR > 0;
         if (segsR > 0) this.walkedRightLine.geometry.instanceCount = segsR;
       }
@@ -1113,6 +1180,30 @@ export class TrajectoryViewer3D {
     } else {
       this.refCursor.visible = false;
     }
+    this.requestRender();
+  }
+
+  setActive(active) {
+    this._paused = !active;
+    if (this._paused) {
+      if (this._rafId !== null) {
+        cancelAnimationFrame(this._rafId);
+        this._rafId = null;
+      }
+      this._isInteracting = false;
+      this._dampingTicks = 0;
+    } else {
+      this.resize();
+      this.requestRender(2);
+    }
+  }
+
+  requestRender(dampingFrames = 0) {
+    if (dampingFrames > this._dampingTicks) this._dampingTicks = dampingFrames;
+    if (this._paused || document.hidden) return;
+    if (this._rafId === null) {
+      this._rafId = requestAnimationFrame(this._renderFrame);
+    }
   }
 
   resize() {
@@ -1124,16 +1215,41 @@ export class TrajectoryViewer3D {
     for (const mat of this.thickLineMaterials) {
       mat.resolution.set(w, h);
     }
+    this.requestRender();
   }
 
-  _animate() {
-    this._rafId = requestAnimationFrame(this._animate);
-    this.controls.update();
+  _renderFrame() {
+    this._rafId = null;
+    if (this._paused || document.hidden) return;
+
+    this._prevCamPos.copy(this.camera.position);
+    this._prevCamTgt.copy(this.controls.target);
+
+    const changed = this.controls.update();
     this.renderer.render(this.scene, this.camera);
+
+    const moved =
+      changed ||
+      this._prevCamPos.distanceToSquared(this.camera.position) > 1e-10 ||
+      this._prevCamTgt.distanceToSquared(this.controls.target) > 1e-10;
+
+    if (this._isInteracting) {
+      this._rafId = requestAnimationFrame(this._renderFrame);
+    } else if (moved) {
+      this._dampingTicks = Math.max(0, this._dampingTicks - 1);
+      this._rafId = requestAnimationFrame(this._renderFrame);
+    } else if (this._dampingTicks > 0) {
+      this._dampingTicks -= 1;
+      this._rafId = requestAnimationFrame(this._renderFrame);
+    }
   }
 
   dispose() {
-    cancelAnimationFrame(this._rafId);
+    if (this._rafId !== null) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+    document.removeEventListener("visibilitychange", this._onVisibilityChange);
     this._ro.disconnect();
     this.renderer.dispose();
   }
