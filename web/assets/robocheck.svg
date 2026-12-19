@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#13223b"/>
+      <stop offset="100%" stop-color="#09111f"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="ok" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="52" fill="url(#bg)" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="8"/>
+  <!-- 3D trajectory arc -->
+  <path d="M 46 184 C 76 112, 134 176, 174 102 C 188 76, 200 68, 212 64" fill="none" stroke="url(#ok)" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="46" cy="184" r="11" fill="#22c55e"/>
+  <circle cx="212" cy="64" r="11" fill="#38bdf8"/>
+  <!-- Crisp RC emblem -->
+  <text x="52" y="128" fill="#f8fafc" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="88" letter-spacing="-3">RC</text>
+  <!-- Small check badge -->
+  <circle cx="194" cy="190" r="28" fill="#16a34a" stroke="#09111f" stroke-width="6"/>
+  <path d="M 181 190 L 190 200 L 208 180" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

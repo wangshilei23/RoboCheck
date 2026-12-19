@@ -1,4 +1,4 @@
-"""RoboCheck CLI entry point (`serve`, `service`, `check`, `mock`)."""
+"""RoboCheck CLI entry point (`serve`, `app`, `service`, `check`, `mock`)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,11 @@ from typing import Optional, Sequence
 
 from robocheck import __version__
 from robocheck.batch import BatchQueueManager
+from robocheck.desktop import (
+    install_desktop_shortcut,
+    launch_desktop_app,
+    remove_desktop_shortcut,
+)
 from robocheck.loaders.discovery import DEFAULT_MAX_EPISODES
 from robocheck.mock_gen import generate_all_demos
 from robocheck.server import create_server
@@ -114,6 +119,53 @@ def _cmd_mock(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_app(args: argparse.Namespace) -> int:
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+    cache_dir = Path(args.cache_dir) if args.cache_dir else None
+    desktop_dir = Path(args.desktop_dir) if args.desktop_dir else None
+
+    if args.remove_shortcut:
+        removed = remove_desktop_shortcut(desktop_dir=desktop_dir)
+        print("[RoboCheck] 桌面快捷方式已移除" if removed else "[RoboCheck] 桌面上未找到 RoboCheck 快捷方式")
+        return 0
+
+    if args.install_shortcut:
+        sc = install_desktop_shortcut(
+            desktop_dir=desktop_dir,
+            host=args.host,
+            port=args.port,
+            cache_root=cache_dir,
+            browser=args.browser,
+            stop_on_close=args.stop_on_close,
+        )
+        print(f"[RoboCheck] 桌面快捷方式已创建: {sc}")
+        if not args.launch:
+            return 0
+
+    res = launch_desktop_app(
+        host=args.host,
+        port=args.port,
+        data_dir=Path(args.dir) if args.dir else None,
+        limit=args.limit,
+        cache_root=cache_dir,
+        width=args.width,
+        height=args.height,
+        browser=args.browser,
+        stop_on_close=args.stop_on_close,
+        dry_run=args.dry_run,
+    )
+    if res.get("dry_run"):
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    mode_lbl = f"独立桌面窗口 ({res['browser']})" if res["mode"] == "app_window" else "系统默认浏览器"
+    print(f"[RoboCheck] 已打开 {mode_lbl}: {res['url']}")
+    return 0
+
+
 def _cmd_service(args: argparse.Namespace) -> int:
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
@@ -201,6 +253,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_svc.add_argument("--open", action="store_true", help="Open web workbench in browser after start.")
     p_svc.add_argument("--keep-autostart", action="store_true", help="When stopping, keep logon autostart installed.")
     p_svc.set_defaults(func=_cmd_service)
+
+    p_app = sub.add_parser("app", help="Open RoboCheck in a standalone chromeless desktop window & manage desktop shortcut.")
+    p_app.add_argument("dir", nargs="?", default=None, help="Optional raw dataset root folder to pre-scan.")
+    p_app.add_argument("--host", default="127.0.0.1")
+    p_app.add_argument("--port", type=int, default=8790)
+    p_app.add_argument("--limit", type=int, default=DEFAULT_MAX_EPISODES)
+    p_app.add_argument("--cache-dir", default=None, help="External cache directory.")
+    p_app.add_argument("--browser", choices=["auto", "edge", "chrome", "brave"], default="auto")
+    p_app.add_argument("--width", type=int, default=1480)
+    p_app.add_argument("--height", type=int, default=920)
+    p_app.add_argument("--stop-on-close", action="store_true", help="Stop backend automatically when closing the App window.")
+    p_app.add_argument("--install-shortcut", action="store_true", help="Create a RoboCheck shortcut icon on the Desktop.")
+    p_app.add_argument("--remove-shortcut", action="store_true", help="Remove the RoboCheck shortcut from the Desktop.")
+    p_app.add_argument("--desktop-dir", default=None, help="Override target directory for shortcut install/remove.")
+    p_app.add_argument("--launch", action="store_true", help="Also launch the App window after --install-shortcut.")
+    p_app.add_argument("--dry-run", action="store_true", help="Print resolved launch command without opening a window.")
+    p_app.set_defaults(func=_cmd_app)
 
     parsed = parser.parse_args(argv)
     return int(parsed.func(parsed))

@@ -1,0 +1,26 @@
+{
+  "name": "RoboCheck",
+  "short_name": "RoboCheck",
+  "description": "Local Read-Only 3D Trajectory Diagnostics & Batch QA Workbench",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b111b",
+  "theme_color": "#0b111b",
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/robocheck.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
