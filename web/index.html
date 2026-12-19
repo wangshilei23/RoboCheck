@@ -160,14 +160,9 @@
             <button class="chip-btn" data-cam="side" type="button">侧视</button>
           </div>
 
-          <div class="btn-group" id="poseSourceGroup" hidden title="默认使用真实世界坐标裸轨并通过 AX=XB 旋转方程对齐安装朝向；可随时切回归零标准轨对照">
+          <div class="btn-group" id="poseSourceGroup" hidden title="默认使用真实世界坐标裸轨并自动对齐安装朝向；可随时切回归零标准轨对照">
             <button class="chip-btn active" data-source="raw" type="button">裸轨+旋转对齐</button>
             <button class="chip-btn" data-source="merged" type="button">归零标准轨</button>
-          </div>
-
-          <div class="btn-group" id="worldUpGroup" title="切换世界坐标系朝上轴（裸轨自动 Y↑ SteamVR，标准轨自动 Z↑ UMI）">
-            <button class="chip-btn active" data-up="z_up" type="button">Z↑ UMI</button>
-            <button class="chip-btn" data-up="y_up" type="button">Y↑ SteamVR</button>
           </div>
 
           <div class="btn-group" id="armFilterGroup" hidden>
@@ -424,7 +419,14 @@
       <div class="rig-section">
         <div class="rig-sec-title">3. 固定硬件安装朝向与偏置微调（左侧 3D 实时联动）</div>
         <div class="muted-hint" style="margin-bottom:6px;">
-          提示：目录同时含 raw 与 merged 时已通过 AX=XB 自动标定外参，此处保持 0° 即可；仅纯裸轨无 merged 时按安装方式选用预设。
+          提示：目录同时含 raw 与 merged 时已自动对齐旋转朝向，此处保持 0° 即可；仅纯裸轨无 merged 时按安装方式选用预设。
+        </div>
+        <div class="quick-rot-row" style="margin-bottom:8px;align-items:center;">
+          <span class="muted-hint" style="margin-right:4px;">坐标系朝上轴（已按数据自动匹配，仅异常第三方文件需手动切）：</span>
+          <div class="btn-group" id="worldUpGroup">
+            <button class="chip-btn active" data-up="z_up" type="button">Z↑ 标准/机械臂</button>
+            <button class="chip-btn" data-up="y_up" type="button">Y↑ SteamVR裸轨</button>
+          </div>
         </div>
         <div class="quick-rot-row" style="margin-bottom:6px;">
           <button class="chip-btn" data-mount="0,0,0" type="button" title="AX=XB 自动外参或标准轨默认">默认归零(0°)</button>

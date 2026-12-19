@@ -472,12 +472,54 @@ export class TrajectoryViewer3D {
 
   /**
    * Compute orthonormal operator viewing basis { fwd, left, up } in Three.js world space
-   * so Left hand sits on screen-left and Right hand on screen-right cleanly.
+   * so Rear view stands strictly behind the operator looking forward along device heading.
    */
   _getOperatorBasisWorld() {
     this.robotRoot.updateMatrixWorld(true);
     const up = new THREE.Vector3(0, 1, 0);
+    const isYUp = this.rigConfig.world_up === "y_up";
 
+    // Helper: estimate average horizontal forward (+X of device rig) in Three.js world space
+    const estimateDeviceFwd = () => {
+      if (!this.episode || !this.episode.frames?.length) return null;
+      const rootQuat = new THREE.Quaternion();
+      this.robotRoot.getWorldQuaternion(rootQuat);
+      const accum = new THREE.Vector3();
+      let count = 0;
+
+      const sampleArm = (frames, pivotQuat) => {
+        if (!frames || !frames.length) return;
+        const n = Math.min(frames.length, 12);
+        const step = Math.max(1, Math.floor(n / 6));
+        const qFrame = new THREE.Quaternion();
+        const qTotal = new THREE.Quaternion();
+        const vFwd = new THREE.Vector3();
+        for (let i = 0; i < n; i += step) {
+          const q = frames[i]?.quat;
+          if (!q || q.length !== 4 || !q.every(Number.isFinite)) continue;
+          qFrame.set(q[0], q[1], q[2], q[3]).normalize();
+          qTotal.copy(rootQuat).multiply(qFrame).multiply(pivotQuat);
+          vFwd.set(1, 0, 0).applyQuaternion(qTotal);
+          vFwd.y = 0;
+          if (vFwd.lengthSq() >= 0.02) {
+            accum.add(vFwd.normalize());
+            count++;
+          }
+        }
+      };
+
+      sampleArm(this.episode.frames, this.eeLeft.modelPivot.quaternion);
+      if (this.episode.is_dual_arm && this.episode.secondary_frames?.length) {
+        sampleArm(this.episode.secondary_frames, this.eeRight.modelPivot.quaternion);
+      }
+      if (count > 0 && accum.length() >= 0.15) {
+        return accum.normalize();
+      }
+      return null;
+    };
+
+    // Pre-compute horizontal Left->Right line for dual-arm sessions
+    let dualHoriz = null;
     if (
       this.episode &&
       this.episode.is_dual_arm &&
@@ -491,14 +533,35 @@ export class TrajectoryViewer3D {
         const wR = new THREE.Vector3(pR[0], pR[1], pR[2]).applyMatrix4(this.robotRoot.matrixWorld);
         const horiz = new THREE.Vector3(wL.x - wR.x, 0, wL.z - wR.z);
         if (horiz.length() >= 0.08) {
-          const left = horiz.normalize();
-          const fwd = new THREE.Vector3().crossVectors(left, up).normalize();
-          return { fwd, left, up };
+          dualHoriz = horiz.normalize();
         }
       }
     }
 
-    if (this.rigConfig.world_up === "y_up") {
+    // In Y-up (SteamVR raw world coordinates), the operator may face any room yaw:
+    // prioritize actual device forward (+X) so Rear view stands behind the hands/camera,
+    // UNLESS an uncalibrated dual-arm raw track points +X sideways along L-R.
+    if (isYUp) {
+      const devFwd = estimateDeviceFwd();
+      if (devFwd && (!dualHoriz || Math.abs(devFwd.dot(dualHoriz)) < 0.7)) {
+        const left = new THREE.Vector3().crossVectors(up, devFwd).normalize();
+        return { fwd: devFwd, left, up };
+      }
+    }
+
+    if (dualHoriz) {
+      const left = dualHoriz.clone();
+      const fwd = new THREE.Vector3().crossVectors(left, up).normalize();
+      // Guard against swapped hand order / inverted yaw: align with actual gripper heading if not sideways
+      const devFwd = estimateDeviceFwd();
+      if (devFwd && Math.abs(devFwd.dot(dualHoriz)) < 0.7 && fwd.dot(devFwd) < -0.25) {
+        fwd.negate();
+        left.negate();
+      }
+      return { fwd, left, up };
+    }
+
+    if (isYUp) {
       return {
         fwd: new THREE.Vector3(0, 0, -1),
         left: new THREE.Vector3(-1, 0, 0),
@@ -526,9 +589,11 @@ export class TrajectoryViewer3D {
     if (!cfg) return;
     Object.assign(this.rigConfig, cfg);
 
-    // 1. World up-axis
+    // 1. World up-axis (keep fixed tabletop fence & base level on floor in both Z-up and Y-up)
     const isYUp = this.rigConfig.world_up === "y_up";
     this.robotRoot.rotation.x = isYUp ? 0 : -Math.PI / 2;
+    this.fenceGroup.rotation.x = isYUp ? -Math.PI / 2 : 0;
+    this.baseGroup.rotation.x = isYUp ? -Math.PI / 2 : 0;
     this.robotRoot.updateMatrixWorld(true);
 
     // 2. Apply fixed hardware mounting rotation / offset / scale to both left & right pivots

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -645,6 +646,119 @@ def _pair_quats_by_timestamp(
     return rq, mq
 
 
+_SIBLING_EXTRINSIC_LOCK = threading.Lock()
+_SIBLING_EXTRINSIC_CACHE: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+
+
+def _resolve_sibling_extrinsic_template(
+    raw_pose_path: Path,
+    merged_pose_path: Path,
+) -> Optional[Tuple[Path, Path, Path, Path, List[Path]]]:
+    """Locate session-level collection dir & sibling session dirs sharing the same (raw, merged) rel paths."""
+    try:
+        raw_abs = raw_pose_path.resolve()
+        mrg_abs = merged_pose_path.resolve()
+    except OSError:
+        return None
+
+    best: Optional[Tuple[int, Path, Path, Path, Path, List[Path]]] = None
+    cur = raw_abs.parent
+    for _depth in range(4):
+        parent = cur.parent
+        if parent == cur or not parent.is_dir():
+            break
+        if _is_modality_subfolder(cur) or _classify_hand_branch(cur.name) is not None:
+            cur = parent
+            continue
+        try:
+            rel_raw = raw_abs.relative_to(cur)
+            rel_mrg = mrg_abs.relative_to(cur)
+        except ValueError:
+            cur = parent
+            continue
+
+        siblings: List[Path] = []
+        try:
+            for sib in sorted(parent.iterdir()):
+                if sib == cur or not sib.is_dir() or sib.name.startswith("."):
+                    continue
+                if (sib / rel_raw).is_file() and (sib / rel_mrg).is_file():
+                    siblings.append(sib)
+        except OSError:
+            siblings = []
+
+        if siblings:
+            cand = (len(siblings), parent, cur, rel_raw, rel_mrg, siblings)
+            if best is None or cand[0] > best[0]:
+                best = cand
+        cur = parent
+
+    if best is None:
+        return None
+    _, collection_dir, session_dir, rel_raw, rel_mrg, siblings = best
+    return collection_dir, session_dir, rel_raw, rel_mrg, siblings
+
+
+def _sibling_cache_key(collection_dir: Path, rel_raw: Path, rel_mrg: Path) -> Tuple[str, str, str]:
+    return (str(collection_dir.resolve()), rel_raw.as_posix(), rel_mrg.as_posix())
+
+
+def _find_sibling_extrinsic(
+    raw_pose_path: Path,
+    merged_pose_path: Path,
+    fmt: str,
+    profile: Optional[MappingProfile],
+    max_siblings: int = 12,
+) -> Optional[Dict[str, Any]]:
+    """Reuse cached or newly-solved fixed hardware mounting extrinsic from a dynamic sibling session."""
+    tpl = _resolve_sibling_extrinsic_template(raw_pose_path, merged_pose_path)
+    if tpl is None:
+        return None
+    collection_dir, _session_dir, rel_raw, rel_mrg, siblings = tpl
+    key = _sibling_cache_key(collection_dir, rel_raw, rel_mrg)
+
+    with _SIBLING_EXTRINSIC_LOCK:
+        cached = _SIBLING_EXTRINSIC_CACHE.get(key)
+        if cached is not None:
+            return dict(cached)
+
+    if len(siblings) <= max_siblings:
+        probe_list = siblings
+    else:
+        idxs = sorted({int(round(i * (len(siblings) - 1) / (max_siblings - 1))) for i in range(max_siblings)})
+        probe_list = [siblings[i] for i in idxs]
+
+    for sib in probe_list:
+        sib_raw = sib / rel_raw
+        sib_mrg = sib / rel_mrg
+        try:
+            t0: Optional[float] = None
+            if fmt == "tum":
+                t_unit = profile.time_unit if profile else "auto"
+                tr = peek_tum_first_timestamp(sib_raw, time_unit=t_unit)
+                tm = peek_tum_first_timestamp(sib_mrg, time_unit=t_unit)
+                if tr is not None and tm is not None and abs(tr - tm) < 60.0:
+                    t0 = min(tr, tm)
+            ep_r = _load_single_arm(sib_raw, fmt, None, None, profile, "_sib_raw", shared_t0=t0)
+            ep_m = _load_single_arm(sib_mrg, fmt, None, None, profile, "_sib_mrg", shared_t0=t0)
+            rq, mq = _pair_quats_by_timestamp(ep_r.frames, ep_m.frames)
+            sol = solve_hand_eye_extrinsic(rq, mq)
+            if sol is not None and float(sol.get("residual_deg", 999.0)) <= 2.0:
+                entry = {
+                    "quat_xyzw": list(sol["quat_xyzw"]),
+                    "residual_deg": float(sol["residual_deg"]),
+                    "pairs_used": int(sol.get("pairs_used", 0)),
+                    "source": "sibling",
+                    "sibling_name": sib.name,
+                }
+                with _SIBLING_EXTRINSIC_LOCK:
+                    _SIBLING_EXTRINSIC_CACHE[key] = dict(entry)
+                return entry
+        except Exception:
+            continue
+    return None
+
+
 def _apply_auto_hand_eye(
     raw_ep: Episode,
     merged_pose_path: Optional[Path],
@@ -652,6 +766,7 @@ def _apply_auto_hand_eye(
     profile: Optional[MappingProfile],
     fallback_quat: Optional[List[float]] = None,
     shared_t0: Optional[float] = None,
+    raw_pose_path: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     """Solve & apply fixed hardware extrinsic R_ext (Tracker -> UMI) to raw_ep in-place."""
     solved: Optional[Dict[str, Any]] = None
@@ -670,6 +785,21 @@ def _apply_auto_hand_eye(
             solved = solve_hand_eye_extrinsic(rq, mq)
         except Exception:
             solved = None
+
+        if solved is not None and raw_pose_path is not None and float(solved.get("residual_deg", 999.0)) <= 2.0:
+            tpl = _resolve_sibling_extrinsic_template(raw_pose_path, merged_pose_path)
+            if tpl is not None:
+                cdir, _sdir, r_raw, r_mrg, _sibs = tpl
+                key = _sibling_cache_key(cdir, r_raw, r_mrg)
+                with _SIBLING_EXTRINSIC_LOCK:
+                    _SIBLING_EXTRINSIC_CACHE[key] = {
+                        "quat_xyzw": list(solved["quat_xyzw"]),
+                        "residual_deg": float(solved["residual_deg"]),
+                        "pairs_used": int(solved.get("pairs_used", 0)),
+                        "source": "sibling",
+                    }
+        elif solved is None and raw_pose_path is not None:
+            solved = _find_sibling_extrinsic(raw_pose_path, merged_pose_path, fmt, profile)
 
     q_ext = solved["quat_xyzw"] if solved is not None else fallback_quat
     if q_ext is not None:
@@ -727,11 +857,19 @@ def load_discovered_episode(
                 single_t0 = min(t_raw, t_mrg)
         ep = _load_single_arm(pose_path, fmt, video_path, gripper_path, eff_profile, item.episode_id, shared_t0=single_t0)
         if use_raw:
-            ext = _apply_auto_hand_eye(ep, Path(item.pose_path), fmt, profile, shared_t0=single_t0)
+            ext = _apply_auto_hand_eye(
+                ep,
+                Path(item.pose_path),
+                fmt,
+                profile,
+                shared_t0=single_t0,
+                raw_pose_path=pose_path,
+            )
             if ep.device_mode != "ego_camera":
                 ep.workspace.name = "Handheld World Pose (裸轨 + 旋转朝向对齐)" if ext else "Handheld World Pose (原始裸轨)"
             if ext:
-                ep.description += f" · AX=XB 旋转朝向已对齐(残差 {ext['residual_deg']:.2f}°)"
+                tag_lbl = "同目录安装朝向已复用" if ext.get("source") == "sibling" else "AX=XB 旋转朝向已对齐"
+                ep.description += f" · {tag_lbl}(残差 {ext['residual_deg']:.2f}°)"
             if "raw-world-pose" not in ep.tags:
                 ep.tags.append("raw-world-pose")
         return ep
@@ -758,8 +896,15 @@ def load_discovered_episode(
 
     ext_note = ""
     if use_raw:
-        # Solve independent hardware extrinsic for left & right (cross-fallback if one arm barely rotated)
-        ext_l = _apply_auto_hand_eye(left_ep, Path(item.pose_path), fmt, profile, shared_t0=shared_t0)
+        # Solve independent hardware extrinsic for left & right (sibling-dir cache + cross-arm fallback)
+        ext_l = _apply_auto_hand_eye(
+            left_ep,
+            Path(item.pose_path),
+            fmt,
+            profile,
+            shared_t0=shared_t0,
+            raw_pose_path=pose_path,
+        )
         ext_r = _apply_auto_hand_eye(
             right_ep,
             Path(item.secondary_pose_path),
@@ -767,6 +912,7 @@ def load_discovered_episode(
             profile,
             fallback_quat=ext_l["quat_xyzw"] if ext_l else None,
             shared_t0=shared_t0,
+            raw_pose_path=sec_pose,
         )
         if ext_l is None and ext_r is not None:
             _apply_auto_hand_eye(left_ep, None, fmt, profile, fallback_quat=ext_r["quat_xyzw"])
@@ -774,7 +920,9 @@ def load_discovered_episode(
         if ext_l or ext_r:
             res_l = f"L:{ext_l['residual_deg']:.2f}°" if ext_l else "L:--"
             res_r = f"R:{ext_r['residual_deg']:.2f}°" if ext_r else "R:--"
-            ext_note = f" · AX=XB 旋转朝向已对齐({res_l}, {res_r})"
+            used_sib = (ext_l and ext_l.get("source") == "sibling") or (ext_r and ext_r.get("source") == "sibling")
+            tag_lbl = "同目录安装朝向已复用" if used_sib else "AX=XB 旋转朝向已对齐"
+            ext_note = f" · {tag_lbl}({res_l}, {res_r})"
 
     left_ep.is_dual_arm = True
     left_ep.device_mode = "handheld_umi"

@@ -670,7 +670,7 @@ function syncRigUI() {
   els.slRigOy.value = (oy * 100).toFixed(1); els.valRigOy.textContent = `${(oy * 100).toFixed(1)} cm`;
   els.slRigOz.value = (oz * 100).toFixed(1); els.valRigOz.textContent = `${(oz * 100).toFixed(1)} cm`;
 
-  els.worldUpGroup.querySelectorAll("[data-up]").forEach((b) => {
+  els.worldUpGroup?.querySelectorAll("[data-up]").forEach((b) => {
     b.classList.toggle("active", b.dataset.up === (cfg.world_up || "z_up"));
   });
 
@@ -748,11 +748,25 @@ function loadEpisodeObject(ep, videoUrl = null, secVideoUrl = null) {
     });
   }
 
-  // Automatically match world up-axis to the loaded episode (raw SteamVR -> y_up, merged/demos -> z_up)
+  // Automatically match world up-axis to the loaded episode:
+  //   - backend/batch recommended_world_up (raw SteamVR / world-space tracker -> y_up, merged -> z_up)
+  //   - built-in synthetic demos & standard robot-arm datasets -> z_up
+  //   - standalone imported raw_vive / ego_pose files far from origin -> y_up
+  const srcFmt = String(ep.source_format || "").toLowerCase();
+  const epHint = `${ep.episode_id || ""} ${ep.title || ""} ${ep.description || ""}`.toLowerCase();
+  const p0 = ep.frames?.[0]?.pos;
+  const farFromOrigin = Boolean(p0 && Math.hypot(p0[0] || 0, p0[1] || 0, p0[2] || 0) >= 0.05);
+  const looksSteamVrRaw =
+    Boolean(ep.tags?.includes("raw-world-pose")) ||
+    (farFromOrigin && (epHint.includes("raw_vive") || epHint.includes("ego_pose") || epHint.includes("steamvr")));
   const targetUp =
     ep.recommended_world_up ||
-    (ep.source_format && ep.source_format.startsWith("synthetic") ? "z_up" : null);
-  if (targetUp && state.rigConfig.world_up !== targetUp) {
+    (state.sourceMode === "demo" || srcFmt.includes("synthetic")
+      ? "z_up"
+      : looksSteamVrRaw
+        ? "y_up"
+        : "z_up");
+  if (state.rigConfig.world_up !== targetUp) {
     state.rigConfig.world_up = targetUp;
     syncRigUI();
     viewer3d.applyRigConfig(state.rigConfig);
@@ -889,15 +903,14 @@ function bindUI() {
     });
   });
 
-  // World Up-Axis switcher (Z-Up UMI/ROS vs Y-Up SteamVR)
-  els.worldUpGroup.querySelectorAll("[data-up]").forEach((btn) => {
+  // World Up-Axis manual override (tucked inside Device Rig drawer for rare unknown files)
+  els.worldUpGroup?.querySelectorAll("[data-up]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       state.rigConfig.world_up = btn.dataset.up;
       syncRigUI();
       await viewer3d.applyRigConfig(state.rigConfig);
       viewer3d.focusOnTrajectory();
-      saveRigConfig(true).catch(() => {});
-      showToast(btn.dataset.up === "y_up" ? "已切换世界坐标系：Y↑ (SteamVR)" : "已切换世界坐标系：Z↑ (UMI/ROS)");
+      showToast(btn.dataset.up === "y_up" ? "已手动切换坐标系：Y↑ (SteamVR)" : "已手动切换坐标系：Z↑ (标准/机械臂)");
     });
   });
 

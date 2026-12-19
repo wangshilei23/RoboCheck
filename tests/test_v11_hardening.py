@@ -385,6 +385,64 @@ class TestV11BatchAndServerHardening(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=2.0)
 
+    def test_sibling_extrinsic_reuse_for_stationary_raw_session(self) -> None:
+        from robocheck.alignment import quat_mul_xyzw
+        from robocheck.loaders.discovery import discover_directory, load_discovered_episode
+
+        def _qconj(q: list) -> list:
+            return [-q[0], -q[1], -q[2], q[3]]
+
+        def _euler_to_q(rx: float, ry: float, rz: float) -> list:
+            cx, sx = math.cos(rx * 0.5), math.sin(rx * 0.5)
+            cy, sy = math.cos(ry * 0.5), math.sin(ry * 0.5)
+            cz, sz = math.cos(rz * 0.5), math.sin(rz * 0.5)
+            return [
+                sx * cy * cz - cx * sy * sz,
+                cx * sy * cz + sx * cy * sz,
+                cx * cy * sz - sx * sy * cz,
+                cx * cy * cz + sx * sy * sz,
+            ]
+
+        q_ext = _euler_to_q(math.radians(90.0), math.radians(-35.0), math.radians(60.0))
+        q_ext_inv = _qconj(q_ext)
+
+        def _write_tum(path: Path, rows: list) -> None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lines = [f"{t:.6f} {p[0]:.6f} {p[1]:.6f} {p[2]:.6f} {q[0]:.6f} {q[1]:.6f} {q[2]:.6f} {q[3]:.6f}" for t, p, q in rows]
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as td:
+            task = Path(td) / "task_demo"
+            # 1. Stationary session (zero rotation -> single-episode AX=XB cannot solve)
+            q_static = _euler_to_q(0.0, 0.0, 0.2)
+            q_raw_static = quat_mul_xyzw(q_static, q_ext_inv)
+            for arm, x_off in (("left_hand", 0.15), ("right_hand", -0.15)):
+                m_rows = [(1700000000.0 + i * 0.02, [0.0, 0.0, 0.0], q_static) for i in range(60)]
+                r_rows = [(1700000000.0 + i * 0.02, [x_off, -1.0, -1.0], q_raw_static) for i in range(60)]
+                _write_tum(task / "session_01_static" / arm / "Merged_Trajectory" / "merged_trajectory.txt", m_rows)
+                _write_tum(task / "session_01_static" / arm / "Merged_Trajectory" / "raw_vive_pose.txt", r_rows)
+
+            # 2. Dynamic sibling session with 3-axis rotation using the same hardware mounting q_ext
+            for arm, x_off in (("left_hand", 0.15), ("right_hand", -0.15)):
+                m_rows, r_rows = [], []
+                for i in range(90):
+                    t = 1700000100.0 + i * 0.02
+                    qm = _euler_to_q(0.6 * math.sin(i * 0.09), 0.7 * math.cos(i * 0.07), 0.5 * math.sin(i * 0.05))
+                    qr = quat_mul_xyzw(qm, q_ext_inv)
+                    m_rows.append((t, [0.01 * i, 0.0, 0.0], qm))
+                    r_rows.append((t, [x_off, -1.0, -1.0 + 0.005 * i], qr))
+                _write_tum(task / "session_02_moving" / arm / "Merged_Trajectory" / "merged_trajectory.txt", m_rows)
+                _write_tum(task / "session_02_moving" / arm / "Merged_Trajectory" / "raw_vive_pose.txt", r_rows)
+
+            disc = discover_directory(task)
+            static_item = next(it for it in disc.items if "session_01_static" in it.episode_id)
+            ep = load_discovered_episode(static_item, pose_source="raw")
+            self.assertIn("同目录安装朝向已复用", ep.description)
+            dot_l = abs(sum(a * b for a, b in zip(ep.frames[0].quat, q_static)))
+            dot_r = abs(sum(a * b for a, b in zip(ep.secondary_frames[0].quat, q_static)))
+            self.assertGreater(dot_l, 0.999)
+            self.assertGreater(dot_r, 0.999)
+
 
 if __name__ == "__main__":
     unittest.main()
