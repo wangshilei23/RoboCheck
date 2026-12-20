@@ -106,6 +106,7 @@ class DiscoveredItem:
     secondary_raw_pose_path: Optional[str] = None
     secondary_video_path: Optional[str] = None
     secondary_gripper_path: Optional[str] = None
+    media_type: str = "pose"  # "pose" | "video_only"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -508,6 +509,85 @@ def discover_directory(
             )
 
     _pair_sibling_sensor_videos(discovered_all, root, prof)
+
+    # Second pass: discover standalone pure-video files (not already paired to any pose session)
+    claimed_videos: Set[Path] = set()
+    claimed_video_dirs: Set[Path] = set()
+    pose_session_dirs: Set[Path] = set()
+    for it in discovered_all:
+        if it.video_path:
+            try:
+                vp_res = Path(it.video_path).resolve()
+                claimed_videos.add(vp_res)
+                claimed_video_dirs.add(vp_res.parent)
+            except OSError:
+                pass
+        try:
+            pf = Path(it.pose_path).resolve()
+            sroot = pf.parent.parent if _is_modality_subfolder(pf.parent) else pf.parent
+            pose_session_dirs.add(sroot)
+        except OSError:
+            pass
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d.lower() not in _SKIP_DIRS_LOWER and not d.startswith(".")
+        )
+        cur_dir = Path(dirpath)
+        cur_res = cur_dir.resolve()
+        # Skip directories already owned by a pose session or a claimed sibling camera dir
+        if cur_res in claimed_video_dirs or any(cur_res == psd or psd in cur_res.parents for psd in pose_session_dirs):
+            continue
+
+        vid_files = [
+            cur_dir / fn
+            for fn in sorted(filenames)
+            if _is_valid_video_file(cur_dir / fn)
+        ]
+        if not vid_files:
+            continue
+
+        in_vid_sub = cur_dir != root and cur_dir.name.lower() in _VIDEO_DIR_CANDIDATES
+        v_session_root = cur_dir.parent if in_vid_sub else cur_dir
+        generic_vid_names = {"video", "rgb", "camera", "cam", "color", "image", "stream", "front", "center"}
+
+        for vf in vid_files:
+            try:
+                vf_res = vf.resolve()
+            except OSError:
+                continue
+            if vf_res in claimed_videos:
+                continue
+            claimed_videos.add(vf_res)
+
+            rel = vf.relative_to(root).as_posix()
+            if in_vid_sub and v_session_root != root and len(vid_files) == 1:
+                raw_id = v_session_root.relative_to(root).as_posix()
+            elif vf.stem.lower() in generic_vid_names and vf.parent != root and len(vid_files) == 1:
+                raw_id = vf.parent.relative_to(root).as_posix()
+            else:
+                raw_id = vf.relative_to(root).with_suffix("").as_posix()
+
+            ep_id = _make_unique_id(raw_id, used_ids)
+            try:
+                size_bytes = vf.stat().st_size
+            except OSError:
+                size_bytes = 0
+
+            discovered_all.append(
+                DiscoveredItem(
+                    episode_id=ep_id,
+                    title=ep_id.replace("__", " / "),
+                    rel_path=rel,
+                    format="video",
+                    pose_path=str(vf),
+                    video_path=str(vf),
+                    size_bytes=size_bytes,
+                    media_type="video_only",
+                )
+            )
+
     discovered_merged = _merge_dual_arm_items(discovered_all, root)
     total_found = len(discovered_merged)
     truncated = total_found > cap
@@ -540,7 +620,8 @@ def _merge_dual_arm_items(items: List[DiscoveredItem], root: Path) -> List[Disco
 
     for idx, it in enumerate(items):
         p = Path(it.pose_path)
-        sess_branch = p.parent.parent if _is_modality_subfolder(p.parent) else p.parent
+        in_sub = _is_modality_subfolder(p.parent) or (p.parent.name.lower() in _VIDEO_DIR_CANDIDATES)
+        sess_branch = p.parent.parent if in_sub else p.parent
         side = _classify_hand_branch(sess_branch.name)
         if side is not None:
             session_parent = sess_branch.parent
@@ -566,7 +647,9 @@ def _merge_dual_arm_items(items: List[DiscoveredItem], root: Path) -> List[Disco
                 rel_sess = sess_parent.name
             raw_id = sess_parent.name if rel_sess in (".", "") else rel_sess
             ep_id = _make_unique_id(raw_id, used_ids)
-            title = f"{ep_id.replace('__', ' / ')} · 双臂 (L+R)"
+            is_vid_only = left.media_type == "video_only" and right.media_type == "video_only"
+            title_suffix = "双路纯视频 (L+R)" if is_vid_only else "双臂 (L+R)"
+            title = f"{ep_id.replace('__', ' / ')} · {title_suffix}"
             merged_with_idx.append(
                 (
                     first_idx,
@@ -585,6 +668,7 @@ def _merge_dual_arm_items(items: List[DiscoveredItem], root: Path) -> List[Disco
                         secondary_raw_pose_path=right.raw_pose_path,
                         secondary_video_path=right.video_path,
                         secondary_gripper_path=right.gripper_path,
+                        media_type="video_only" if is_vid_only else "pose",
                     ),
                 )
             )

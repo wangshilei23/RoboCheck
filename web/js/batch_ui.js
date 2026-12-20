@@ -31,6 +31,13 @@ const RULE_LABELS = {
   video_black_frame: "视频黑帧",
   video_frozen: "视频卡死",
   video_unreadable: "视频损坏",
+  video_too_short: "时长过短",
+  video_low_fps: "帧率偏低",
+  video_low_resolution: "分辨率低",
+  video_overexposed: "画面过曝",
+  video_blurry: "画面模糊",
+  video_cut_or_flash: "闪帧跳切",
+  video_low_activity: "静滞无效",
   video_timestamp_mismatch: "视频时长差",
   video_frame_count_mismatch: "视频帧数差",
   video_truncated: "视频截断",
@@ -309,6 +316,13 @@ export class BatchWorkbench {
     }
   }
 
+  _resetFilterToAll() {
+    this.filterMode = "all";
+    this.els.batchFilters?.querySelectorAll("[data-filter]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.filter === "all");
+    });
+  }
+
   async scanServerFolder() {
     const rootDir = this.els.inputFolderPath.value.trim();
     const limit = Math.max(1, Math.min(1000, Number(this.els.inputMaxLimit.value) || SAFE_MAX_EPISODES));
@@ -317,9 +331,11 @@ export class BatchWorkbench {
       return;
     }
     this._stopBrowserQueue();
+    this._stopServerPolling();
     try {
       const st = await this._apiPost("/api/batch/scan", { root_dir: rootDir, max_episodes: limit });
       this.mode = "server";
+      this._resetFilterToAll();
       this.status = st;
       this.render();
       const msg = st.truncated
@@ -338,6 +354,7 @@ export class BatchWorkbench {
     this._stopServerPolling();
     this._revokeBrowserVideos();
     this._browserEntries.clear();
+    this._resetFilterToAll();
 
     const skipJson = new Set(["manifest.json", "info.json", "meta.json", "metadata.json", "config.json", "package.json"]);
     const videosByDir = new Map();
@@ -599,6 +616,7 @@ export class BatchWorkbench {
     this._stopServerPolling();
     this._revokeBrowserVideos();
     this._browserEntries.clear();
+    this._resetFilterToAll();
 
     const items = [];
     for (let i = 0; i < SAFE_MAX_EPISODES; i++) {
@@ -1119,6 +1137,7 @@ export class BatchWorkbench {
       else if (this.filterMode === "FAIL") list = list.filter((x) => x.verdict === "FAIL");
       else if (this.filterMode === "WARN") list = list.filter((x) => x.verdict === "WARN");
       else if (this.filterMode === "PASS") list = list.filter((x) => x.verdict === "PASS");
+      else if (this.filterMode === "video_only") list = list.filter((x) => x.media_type === "video_only" || x.format === "video");
       else if (this.filterMode === "unreviewed") list = list.filter((x) => x.review_status === "unreviewed");
     }
 
@@ -1159,7 +1178,9 @@ export class BatchWorkbench {
       (st.truncated ? `（共发现 <strong>${st.total_found}</strong> 条，已安全截断保护）` : "") +
       ` · 原数据严格只读`;
 
+    this.els.batchProgressFill.style.transition = pct === 0 ? "none" : "width 0.15s ease";
     this.els.batchProgressFill.style.width = `${pct}%`;
+    this.els.batchProgressFill.style.opacity = pct === 0 ? "0" : "1";
     this.els.batchProgressText.textContent =
       `${st.running ? "🔄 质检进行中" : c.pending === 0 && c.total > 0 ? "✅ 全部质检完成" : "⏸ 已就绪/已暂停"} · ` +
       `已质检 ${c.checked} / ${c.total} (${pct}%) · 未质检 ${c.pending}`;
@@ -1221,22 +1242,27 @@ export class BatchWorkbench {
 
         const revClass = it.review_status || "unreviewed";
         const revTag = `<span class="rev-tag rev-${revClass}">${REVIEW_LABELS[revClass] || revClass}</span>`;
+        const isVidOnly = it.media_type === "video_only" || it.format === "video";
+        const fmtCell = isVidOnly
+          ? `<span class="v-mode-badge">🎬 纯视频${it.is_dual_arm ? " ×2" : ""}</span>`
+          : `${(it.format || "").toUpperCase()} ${it.is_dual_arm ? "L+R " : ""}${it.video_count === 2 ? "🎬×2" : it.has_video ? "🎬" : ""}`;
+        const openBtnLabel = isVidOnly ? "视频复核" : "3D 复核";
 
         return `
           <tr class="batch-row ${it.verdict ? "row-" + it.verdict.toLowerCase() : ""}">
             <td class="mono">${idx + 1}</td>
             <td>
-              <div class="ep-title">${it.title}</div>
-              <div class="ep-sub mono">${it.rel_path}</div>
+              <div class="ep-title" title="${it.title}">${it.title}</div>
+              <div class="ep-sub mono" title="${it.rel_path}">${it.rel_path}</div>
             </td>
-            <td class="mono">${(it.format || "").toUpperCase()} ${it.is_dual_arm ? "L+R " : ""}${it.video_count === 2 ? "🎬×2" : it.has_video ? "🎬" : ""}</td>
+            <td class="mono">${fmtCell}</td>
             <td>${statusTag}</td>
             <td>${verdictTag}</td>
             <td class="issues-cell">${issueHtml}</td>
             <td>
               <div class="row-actions">
                 ${revTag}
-                <button class="btn-mini" data-open-id="${it.episode_id}" type="button">3D 复核</button>
+                <button class="btn-mini" data-open-id="${it.episode_id}" type="button">${openBtnLabel}</button>
               </div>
             </td>
           </tr>

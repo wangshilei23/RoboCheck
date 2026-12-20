@@ -418,6 +418,97 @@ html, body {
   color: #7dd3fc;
 }
 
+/* Auto-switching Full-Width Pure-Video Level-1 QA Review Mode */
+.workspace.mode-video-only #viewport3d,
+.workspace.mode-video-only .overlay-top-left,
+.workspace.mode-video-only #legend3d,
+.workspace.mode-video-only #hudPanel {
+  display: none;
+}
+
+.workspace.mode-video-only .pane-right {
+  grid-template-rows: 204px minmax(0, 1fr);
+}
+
+.workspace.mode-video-only #cardVideo {
+  display: none;
+}
+
+.video-only-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #060a12;
+}
+
+.video-only-stage[hidden] {
+  display: none;
+}
+
+.video-stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(15, 23, 38, 0.92);
+  flex-shrink: 0;
+}
+
+.stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.stage-meta {
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+
+.video-stage-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 10px;
+  background: #05080f;
+}
+
+.video-stage-host .video-grid {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  gap: 8px;
+}
+
+.video-stage-hud {
+  bottom: 16px;
+  left: 16px;
+  min-width: 240px;
+  pointer-events: none;
+}
+
+.v-mode-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
 .video-tag.tag-r {
   background: rgba(251, 146, 60, 0.25);
   border: 1px solid rgba(251, 146, 60, 0.65);
@@ -1115,6 +1206,7 @@ html, body {
 
 .batch-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
 }
@@ -1128,12 +1220,33 @@ html, body {
   font-size: 11.5px;
   color: var(--muted);
   z-index: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .batch-table td {
   padding: 7px 10px;
   border-bottom: 1px solid rgba(35, 49, 72, 0.55);
   vertical-align: middle;
+  overflow: hidden;
+}
+
+.batch-table th:last-child,
+.batch-table td:last-child {
+  position: sticky;
+  right: 0;
+  background: var(--surface);
+  box-shadow: -6px 0 12px rgba(5, 8, 15, 0.35);
+}
+
+.batch-table th:last-child {
+  background: var(--surface-2);
+  z-index: 3;
+}
+
+.batch-row:hover td:last-child {
+  background: #142236;
 }
 
 .batch-row:hover {
@@ -1144,11 +1257,17 @@ html, body {
   font-weight: 600;
   font-size: 12px;
   color: #f1f5f9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ep-sub {
   font-size: 10.5px;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .st-tag,
@@ -1319,10 +1438,52 @@ html, body {
   border-radius: 4px;
 }
 
+@media (max-width: 1240px) {
+  .brand-sub { display: none; }
+  .topbar { gap: 8px; padding: 0 10px; }
+  .top-actions { gap: 5px; }
+  .btn { padding: 4px 8px; font-size: 11.5px; }
+}
+
 @media (max-width: 960px) {
-  html, body { overflow: auto; }
-  .app-shell { height: auto; min-height: 100vh; grid-template-rows: auto auto 60px; }
-  .workspace { grid-template-columns: 1fr; }
-  .pane-3d { height: 55vh; border-right: none; border-bottom: 1px solid var(--border); }
-  .pane-right { grid-template-rows: 180px 180px auto; overflow: visible; }
+  html, body { overflow: hidden; }
+  .app-shell {
+    height: 100vh;
+    grid-template-rows: auto minmax(0, 1fr) 56px;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    gap: 6px;
+    min-height: 44px;
+  }
+  .demo-switcher { max-width: 100%; }
+  .workspace {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .pane-3d {
+    min-height: 44vh;
+    height: 46vh;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .pane-right {
+    grid-template-rows: 170px 168px minmax(240px, auto);
+    overflow: visible;
+  }
+  .workspace.mode-video-only .pane-right {
+    grid-template-rows: 184px minmax(240px, auto);
+  }
+  .batch-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .timeline-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 20;
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .frame-readout { display: none; }
 }

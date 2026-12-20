@@ -34,6 +34,13 @@ const RULE_TITLES = {
   video_black_frame: "视频黑帧异常",
   video_frozen: "视频画面卡死冻结",
   video_unreadable: "视频无法解码",
+  video_too_short: "视频时长过短",
+  video_low_fps: "视频帧率偏低",
+  video_low_resolution: "视频分辨率偏低",
+  video_overexposed: "画面严重过曝",
+  video_blurry: "画面持续模糊失焦",
+  video_cut_or_flash: "画面突变闪帧/跳切",
+  video_low_activity: "整段运动过低/静滞无效",
   video_timestamp_mismatch: "视频时长与时间戳不符",
   video_frame_count_mismatch: "视频帧数与时间戳不符",
   video_truncated: "视频时长截断",
@@ -138,6 +145,14 @@ const els = {
   hudErrRow: document.getElementById("hudErrRow"),
   hudErr: document.getElementById("hudErr"),
   videoCardTitle: document.getElementById("videoCardTitle"),
+  cardVideo: document.getElementById("cardVideo"),
+  videoOnlyStage: document.getElementById("videoOnlyStage"),
+  videoOnlySlotHost: document.getElementById("videoOnlySlotHost"),
+  videoStageMeta: document.getElementById("videoStageMeta"),
+  hudVidMad: document.getElementById("hudVidMad"),
+  hudVidQual: document.getElementById("hudVidQual"),
+  hudVidStatus: document.getElementById("hudVidStatus"),
+  tabBtnFence: document.getElementById("tabBtnFence"),
   videoMeta: document.getElementById("videoMeta"),
   videoGrid: document.getElementById("videoGrid"),
   videoSlotLeft: document.getElementById("videoSlotLeft"),
@@ -223,6 +238,33 @@ const batchUI = new BatchWorkbench({
   onToast: showToast,
 });
 
+function isVideoOnlyEpisode(ep = state.episode) {
+  return Boolean(ep && (ep.device_mode === "video_only" || ep.media_type === "video_only"));
+}
+
+function setInspectorLayoutMode(videoOnly) {
+  els.inspectorView.classList.toggle("mode-video-only", videoOnly);
+  els.videoOnlyStage.hidden = !videoOnly;
+  if (videoOnly) {
+    viewer3d.setActive(false);
+    if (els.videoGrid.parentElement !== els.videoOnlySlotHost) {
+      els.videoOnlySlotHost.appendChild(els.videoGrid);
+    }
+    if (els.tabBtnFence) els.tabBtnFence.hidden = true;
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "report"));
+    document.getElementById("tabReport")?.classList.add("active");
+    document.getElementById("tabFence")?.classList.remove("active");
+  } else {
+    if (els.cardVideo && els.videoGrid.parentElement !== els.cardVideo) {
+      els.cardVideo.appendChild(els.videoGrid);
+    }
+    if (els.tabBtnFence) els.tabBtnFence.hidden = false;
+    if (state.viewMode === "inspector") {
+      viewer3d.setActive(true);
+    }
+  }
+}
+
 function setViewMode(mode, fromBatch = false) {
   state.viewMode = mode;
   const isBatch = mode === "batch";
@@ -237,7 +279,9 @@ function setViewMode(mode, fromBatch = false) {
     viewer3d.setActive(false);
     els.demoSwitcher.hidden = true;
     els.reviewStrip.hidden = true;
+    els.verdictPill.hidden = true;
   } else {
+    els.verdictPill.hidden = false;
     if (fromBatch && state.activeBatchItemId) {
       els.demoSwitcher.hidden = true;
       els.reviewStrip.hidden = false;
@@ -247,7 +291,7 @@ function setViewMode(mode, fromBatch = false) {
       els.reviewStrip.hidden = true;
     }
     requestAnimationFrame(() => {
-      viewer3d.setActive(true);
+      if (!isVideoOnlyEpisode()) viewer3d.setActive(true);
       chartPrimary.render();
       chartSecondary.render();
     });
@@ -323,6 +367,16 @@ function renderVisualSummary(vs) {
     els.visualSummary.hidden = true;
     return;
   }
+  if (vs.video_qa && vs.video_qa.mode === "video_only") {
+    const vq = vs.video_qa;
+    const res = vq.width && vq.height ? `${vq.width}×${vq.height}` : "未知分辨率";
+    const tsTag = vq.has_timestamps_csv ? " · 已校验 timestamps.csv" : "";
+    els.visualSummary.hidden = false;
+    els.visualSummary.innerHTML =
+      `🎬 <strong>纯视频第一级硬质检已完成</strong>（${res} · ${vq.fps || 0} FPS · ${String(vq.codec || "").toUpperCase()}${tsTag}）<br>` +
+      `全片灰度抽帧 <strong>${vq.sample_count || 0}</strong> 采样点（${vq.sample_fps || 0} Hz）：已自动覆盖黑帧、卡死冻结、模糊失焦、过曝、闪帧跳切与静滞占比检查`;
+    return;
+  }
   const parts = Object.values(vs).filter((p) => p && p.available);
   if (!parts.length) {
     els.visualSummary.hidden = true;
@@ -344,10 +398,103 @@ function renderVisualSummary(vs) {
 
 function recomputeAndRender() {
   if (!state.episode) return;
+  const videoOnly = isVideoOnlyEpisode(state.episode);
+  setInspectorLayoutMode(videoOnly);
+
+  if (videoOnly) {
+    const report = state.episode.server_report || {
+      episode_id: state.episode.episode_id,
+      verdict: "PASS",
+      health_score: 100,
+      frame_count: state.episode.frames?.length || 0,
+      duration_s: state.episode.duration_s || 0,
+      error_count: 0,
+      warn_count: 0,
+      events: [],
+      config: {},
+      summary_metrics: {},
+      series: { t: [0], motion_mad: [0], mean_luma: [0], sharpness: [0], flags: [[]] },
+      visual_summary: {},
+    };
+    state.report = report;
+
+    els.verdictPill.textContent = `${report.verdict} · ${report.health_score}分`;
+    els.verdictPill.title = `自动质检结论 ${report.verdict}，健康分 ${report.health_score} / 100`;
+    els.verdictPill.className = `verdict-pill ${String(report.verdict || "pass").toLowerCase()}`;
+    els.eventCountBadge.textContent = String((report.events || []).length);
+
+    const m = report.summary_metrics || {};
+    const vq = (report.visual_summary && report.visual_summary.video_qa) || {};
+    const resStr = m.video_width && m.video_height ? `${m.video_width}×${m.video_height}` : "未知分辨率";
+    els.videoStageMeta.textContent =
+      `${resStr} · ${(m.video_fps || state.episode.fps_video || 0).toFixed(1)} FPS · ${String(m.video_codec || "").toUpperCase()} · ${(report.duration_s || state.duration || 0).toFixed(2)}s`;
+
+    const tSer = report.series?.t || [];
+    const madSer = report.series?.motion_mad || [];
+    const sharpSer = report.series?.sharpness || [];
+    els.chartHint.textContent = `采样 ${(vq.sample_fps || state.episode.fps_pose || 4).toFixed(1)} Hz · ${tSer.length} 采样点`;
+
+    chartPrimary.setSeries({
+      tSeries: tSer,
+      values: madSer,
+      threshold: report.config?.cut_flash_mad_min || 55.0,
+      label: "画面运动能量 Motion MAD",
+      unit: "",
+      color: "#38bdf8",
+    });
+    chartSecondary.setSeries({
+      tSeries: tSer,
+      values: sharpSer,
+      threshold: report.config?.blur_laplacian_min || 18.0,
+      label: "画面清晰度 Laplacian",
+      unit: "",
+      color: "#22c55e",
+    });
+
+    els.episodeDesc.textContent = state.episode.description || "";
+    els.kpiGrid.innerHTML = `
+      <div class="kpi-box"><span>健康分</span><strong>${report.health_score} / 100</strong></div>
+      <div class="kpi-box"><span>分辨率 / 帧率</span><strong>${resStr} · ${(m.video_fps || 0).toFixed(0)}p</strong></div>
+      <div class="kpi-box"><span>静滞占比 Idle</span><strong>${((m.idle_ratio || 0) * 100).toFixed(0)}%</strong></div>
+      <div class="kpi-box"><span>清晰度 / 亮度</span><strong>${(m.median_sharpness || 0).toFixed(0)} · L${(m.mean_luma || 0).toFixed(0)}</strong></div>
+    `;
+    els.dualSummary.hidden = true;
+    renderVisualSummary(report.visual_summary);
+
+    if (!report.events || report.events.length === 0) {
+      els.eventsList.innerHTML = `<div class="empty-pass">✅ 全程通过纯视频第一级硬质检，未发现黑帧、卡死、过曝或失焦异常</div>`;
+    } else {
+      els.eventsList.innerHTML = report.events
+        .map((ev, idx) => `
+          <div class="event-card ${ev.severity}" data-ev-idx="${idx}">
+            <div class="event-main">
+              <div class="event-rule">${ev.severity === "error" ? "🔴" : "🟡"} ${RULE_TITLES[ev.rule] || ev.rule}</div>
+              <div class="event-msg">${ev.message}</div>
+            </div>
+            <span class="event-jump">${Number(ev.t_start || 0).toFixed(2)}s</span>
+          </div>`)
+        .join("");
+      els.eventsList.querySelectorAll(".event-card").forEach((card) => {
+        card.addEventListener("click", () => {
+          const ev = report.events[Number(card.dataset.evIdx)];
+          if (ev) {
+            pause();
+            seekTo(ev.t_start);
+          }
+        });
+      });
+    }
+
+    renderTimelineAnomalies(report);
+    renderFrameAtTime(state.currentT, false);
+    return;
+  }
+
   const report = analyzeEpisode(state.episode, state.workspace, state.config);
   state.report = report;
 
-  els.verdictPill.textContent = `${report.verdict} · ${report.health_score}`;
+  els.verdictPill.textContent = `${report.verdict} · ${report.health_score}分`;
+  els.verdictPill.title = `自动质检结论 ${report.verdict}，健康分 ${report.health_score} / 100`;
   els.verdictPill.className = `verdict-pill ${report.verdict.toLowerCase()}`;
   els.eventCountBadge.textContent = String(report.events.length);
 
@@ -506,19 +653,22 @@ function renderTimelineAnomalies(report) {
 
 function renderFrameAtTime(t, syncVideo = false) {
   if (!state.episode || !state.report) return;
-  const frames = state.episode.frames;
+  const frames = state.episode.frames || [];
   if (!frames.length) return;
   const t0 = frames[0].t;
   const tMax = t0 + state.duration;
   state.currentT = Math.max(t0, Math.min(tMax, t));
 
   const idxL = findFrameIndexAt(frames, state.currentT);
+  const videoOnly = isVideoOnlyEpisode(state.episode);
   const idxR =
-    state.episode.is_dual_arm && state.episode.secondary_frames?.length
+    !videoOnly && state.episode.is_dual_arm && state.episode.secondary_frames?.length
       ? findFrameIndexAt(state.episode.secondary_frames, state.currentT)
       : null;
 
-  viewer3d.setFrame(idxL, idxR);
+  if (!videoOnly) {
+    viewer3d.setFrame(idxL, idxR);
+  }
   chartPrimary.setPlayhead(state.currentT);
   chartSecondary.setPlayhead(state.currentT);
 
@@ -534,43 +684,57 @@ function renderFrameAtTime(t, syncVideo = false) {
     }
   }
 
-  const f = frames[idxL];
   const r = state.report;
-  const p = (r.alignment && els.chkAligned.checked && r.alignment.aligned_positions[idxL]) || f.pos;
-  els.hudPos.textContent = `${p[0].toFixed(3)}, ${p[1].toFixed(3)}, ${p[2].toFixed(3)}`;
-
-  if (idxR !== null && state.episode.secondary_frames[idxR]) {
-    const pr = state.episode.secondary_frames[idxR].pos;
-    els.hudPosRight.textContent = `${pr[0].toFixed(3)}, ${pr[1].toFixed(3)}, ${pr[2].toFixed(3)}`;
-  }
-
-  const reach = r.series.reach_m[idxL] ?? 0;
-  const speed = r.series.linear_speed_mps[idxL] ?? 0;
-  els.hudKin.textContent = `${reach.toFixed(3)}m · ${speed.toFixed(2)}m/s`;
-
-  const fl = r.series.flags[idxL] || [];
-  const flR = (idxR !== null && r.series.secondary?.flags?.[idxR]) || [];
-  const allFl = [...new Set([...fl, ...flR])];
-  const statusStr = allFl.length ? allFl.map((k) => RULE_TITLES[k] || k).join("/") : "OK";
-  const hasGripper = state.episode.has_gripper !== false;
-  if (hasGripper) {
-    const gripR = idxR !== null ? ` / R:${(state.episode.secondary_frames[idxR]?.gripper_mm ?? 0).toFixed(1)}` : "";
-    els.hudGrip.textContent = `${(f.gripper_mm ?? 0).toFixed(1)}mm${gripR} · ${statusStr}`;
+  if (videoOnly) {
+    const mad = r.series?.motion_mad?.[idxL] ?? 0;
+    const luma = r.series?.mean_luma?.[idxL] ?? 0;
+    const sharp = r.series?.sharpness?.[idxL] ?? 0;
+    const fl = r.series?.flags?.[idxL] || [];
+    const statusStr = fl.length ? fl.map((k) => RULE_TITLES[k] || k).join(" / ") : "OK";
+    if (els.hudVidMad) els.hudVidMad.textContent = Number(mad).toFixed(2);
+    if (els.hudVidQual) els.hudVidQual.textContent = `Luma ${Number(luma).toFixed(1)} · Sharp ${Number(sharp).toFixed(0)}`;
+    if (els.hudVidStatus) {
+      els.hudVidStatus.textContent = statusStr;
+      els.hudVidStatus.style.color = fl.length ? "#f87171" : "#4ade80";
+    }
   } else {
-    const ang = r.series.angular_speed_rps[idxL] ?? 0;
-    els.hudGrip.textContent = `${ang.toFixed(2)} rad/s · ${statusStr}`;
-  }
-  els.hudGrip.style.color = allFl.length ? "#f87171" : "#4ade80";
+    const f = frames[idxL];
+    const p = (r.alignment && els.chkAligned.checked && r.alignment.aligned_positions[idxL]) || f.pos;
+    els.hudPos.textContent = `${p[0].toFixed(3)}, ${p[1].toFixed(3)}, ${p[2].toFixed(3)}`;
 
-  if (r.alignment) {
-    const errArr = els.chkAligned.checked ? r.alignment.per_frame_error_mm : r.alignment.raw_per_frame_error_mm;
-    const errVal = errArr[idxL];
-    if (errVal != null && Number.isFinite(errVal)) {
-      els.hudErr.textContent = `${errVal.toFixed(2)} mm`;
-      els.hudErr.style.color = errVal > r.config.drift_threshold_mm ? "#f87171" : "#38bdf8";
+    if (idxR !== null && state.episode.secondary_frames[idxR]) {
+      const pr = state.episode.secondary_frames[idxR].pos;
+      els.hudPosRight.textContent = `${pr[0].toFixed(3)}, ${pr[1].toFixed(3)}, ${pr[2].toFixed(3)}`;
+    }
+
+    const reach = r.series.reach_m[idxL] ?? 0;
+    const speed = r.series.linear_speed_mps[idxL] ?? 0;
+    els.hudKin.textContent = `${reach.toFixed(3)}m · ${speed.toFixed(2)}m/s`;
+
+    const fl = r.series.flags[idxL] || [];
+    const flR = (idxR !== null && r.series.secondary?.flags?.[idxR]) || [];
+    const allFl = [...new Set([...fl, ...flR])];
+    const statusStr = allFl.length ? allFl.map((k) => RULE_TITLES[k] || k).join("/") : "OK";
+    const hasGripper = state.episode.has_gripper !== false;
+    if (hasGripper) {
+      const gripR = idxR !== null ? ` / R:${(state.episode.secondary_frames[idxR]?.gripper_mm ?? 0).toFixed(1)}` : "";
+      els.hudGrip.textContent = `${(f.gripper_mm ?? 0).toFixed(1)}mm${gripR} · ${statusStr}`;
     } else {
-      els.hudErr.textContent = "--";
-      els.hudErr.style.color = "#94a3b8";
+      const ang = r.series.angular_speed_rps[idxL] ?? 0;
+      els.hudGrip.textContent = `${ang.toFixed(2)} rad/s · ${statusStr}`;
+    }
+    els.hudGrip.style.color = allFl.length ? "#f87171" : "#4ade80";
+
+    if (r.alignment) {
+      const errArr = els.chkAligned.checked ? r.alignment.per_frame_error_mm : r.alignment.raw_per_frame_error_mm;
+      const errVal = errArr[idxL];
+      if (errVal != null && Number.isFinite(errVal)) {
+        els.hudErr.textContent = `${errVal.toFixed(2)} mm`;
+        els.hudErr.style.color = errVal > r.config.drift_threshold_mm ? "#f87171" : "#38bdf8";
+      } else {
+        els.hudErr.textContent = "--";
+        els.hudErr.style.color = "#94a3b8";
+      }
     }
   }
 
@@ -579,7 +743,9 @@ function renderFrameAtTime(t, syncVideo = false) {
   els.scrubberProgress.style.width = `${frac * 100}%`;
   els.scrubberThumb.style.left = `${frac * 100}%`;
   els.timeReadout.textContent = `${(state.currentT - t0).toFixed(2).padStart(5, "0")}s / ${dur.toFixed(2).padStart(5, "0")}s`;
-  els.frameReadout.textContent = `F ${String(idxL).padStart(3, "0")} / ${frames.length}`;
+  els.frameReadout.textContent = videoOnly
+    ? `S ${String(idxL + 1).padStart(3, "0")} / ${frames.length}`
+    : `F ${String(idxL).padStart(3, "0")} / ${frames.length}`;
 }
 
 function seekTo(t) {
@@ -786,14 +952,18 @@ function loadEpisodeObject(ep, videoUrl = null, secVideoUrl = null) {
 
   const frames = ep.frames || [];
   const t0 = frames.length ? frames[0].t : 0;
+  const videoOnly = isVideoOnlyEpisode(ep);
   let dur = frames.length >= 2 ? frames[frames.length - 1].t - t0 : 0;
+  if (videoOnly && Number.isFinite(ep.duration_s) && ep.duration_s > dur) {
+    dur = ep.duration_s;
+  }
   if (ep.is_dual_arm && ep.secondary_frames?.length >= 2) {
     dur = Math.max(dur, ep.secondary_frames[ep.secondary_frames.length - 1].t - t0);
   }
   state.currentT = t0;
   state.duration = Math.max(0, dur);
 
-  const isDualArm = Boolean(ep.is_dual_arm && ep.secondary_frames?.length);
+  const isDualArm = Boolean(ep.is_dual_arm && (ep.secondary_frames?.length || secVideoUrl));
   els.videoGrid.classList.toggle("dual", isDualArm);
   els.videoSlotRight.hidden = !isDualArm;
   els.videoTagLeft.hidden = !isDualArm;
@@ -811,7 +981,9 @@ function loadEpisodeObject(ep, videoUrl = null, secVideoUrl = null) {
 
   syncSlidersFromState();
   recomputeAndRender();
-  viewer3d.focusOnTrajectory();
+  if (!videoOnly) {
+    viewer3d.focusOnTrajectory();
+  }
 }
 
 async function loadBuiltInDemo(demoEntry) {

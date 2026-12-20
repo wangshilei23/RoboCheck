@@ -31,6 +31,7 @@ from robocheck.loaders.discovery import (
 )
 from robocheck.loaders.parsers import MappingProfile
 from robocheck.schema import WorkspaceSpec
+from robocheck.video_qa import VideoQAConfig, analyze_video_episode, compute_video_qa_fingerprint
 
 
 VALID_REVIEWS = {"unreviewed", "approved", "needs_repair", "rejected"}
@@ -92,6 +93,7 @@ class BatchQueueManager:
         self.profile: MappingProfile = MappingProfile()
         self.workspace: Optional[WorkspaceSpec] = None
         self.config: DiagnosticConfig = DiagnosticConfig()
+        self.video_qa_config: VideoQAConfig = VideoQAConfig()
         self.enable_visual_verify: bool = True
 
         # Ordered list of episode IDs & state records
@@ -150,6 +152,7 @@ class BatchQueueManager:
             cfg_fp = compute_config_fingerprint(
                 self.workspace, self.config, enable_visual_verify=self.enable_visual_verify
             )
+            vid_cfg_fp = compute_video_qa_fingerprint(self.video_qa_config)
 
             # Load existing persisted state if this folder was scanned before
             saved_records: Dict[str, Dict[str, Any]] = {}
@@ -173,6 +176,8 @@ class BatchQueueManager:
                 self.items_by_id[item.episode_id] = item
                 prev = saved_records.get(item.episode_id)
                 cur_mtime = _file_mtime_ns(item.pose_path)
+                is_vid_only = item.media_type == "video_only" or item.format == "video"
+                item_cfg_fp = vid_cfg_fp if is_vid_only else cfg_fp
 
                 # Reuse completed DONE result only if source path, size, mtime, paired videos,
                 # and active diagnostic config fingerprint all match (never reuse ERROR/SYSTEM)
@@ -185,7 +190,7 @@ class BatchQueueManager:
                     and prev.get("mtime_ns") == cur_mtime
                     and prev.get("video_path") == item.video_path
                     and prev.get("secondary_video_path") == item.secondary_video_path
-                    and prev.get("config_fingerprint") == cfg_fp
+                    and prev.get("config_fingerprint") == item_cfg_fp
                 )
                 if reuse:
                     rec = dict(prev)
@@ -194,12 +199,14 @@ class BatchQueueManager:
                     rec["title"] = item.title
                     rec["rel_path"] = item.rel_path
                     rec["format"] = item.format
+                    rec["media_type"] = "video_only" if is_vid_only else "pose"
                 else:
                     rec = {
                         "episode_id": item.episode_id,
                         "title": item.title,
                         "rel_path": item.rel_path,
                         "format": item.format,
+                        "media_type": "video_only" if is_vid_only else "pose",
                         "pose_path": item.pose_path,
                         "video_path": item.video_path,
                         "gripper_path": item.gripper_path,
@@ -247,11 +254,15 @@ class BatchQueueManager:
         _atomic_write_json(self._state_path(), payload)
 
     def _batch_expects_video_locked(self) -> bool:
-        total = len(self.items_by_id)
+        pose_items = [
+            it for it in self.items_by_id.values()
+            if it.media_type != "video_only" and it.format != "video"
+        ]
+        total = len(pose_items)
         if total < 2:
             return False
         with_vid = sum(
-            1 for it in self.items_by_id.values()
+            1 for it in pose_items
             if it.video_path or it.secondary_video_path
         )
         return (with_vid / float(total)) >= 0.5
@@ -267,22 +278,35 @@ class BatchQueueManager:
             rec["error_message"] = None
             ws = self.workspace
             cfg = self.config
+            vcfg = self.video_qa_config
             prof = self.profile
             enable_vis = self.enable_visual_verify
             expect_video = self._batch_expects_video_locked()
-            cfg_fp = compute_config_fingerprint(ws, cfg, enable_visual_verify=enable_vis)
+            is_vid_only = item.media_type == "video_only" or item.format == "video"
+            cfg_fp = compute_video_qa_fingerprint(vcfg) if is_vid_only else compute_config_fingerprint(
+                ws, cfg, enable_visual_verify=enable_vis
+            )
             report_path = self._report_path(episode_id)
 
         t0 = time.perf_counter()
         try:
-            ep = load_discovered_episode(item, profile=prof)
-            report = analyze_episode(
-                ep,
-                workspace=ws,
-                config=cfg,
-                enable_visual_verify=enable_vis,
-                expect_video=expect_video,
-            )
+            if is_vid_only:
+                ep, report = analyze_video_episode(
+                    Path(item.video_path or item.pose_path),
+                    episode_id=item.episode_id,
+                    title=item.title,
+                    secondary_video_path=Path(item.secondary_video_path) if item.secondary_video_path else None,
+                    config=vcfg,
+                )
+            else:
+                ep = load_discovered_episode(item, profile=prof)
+                report = analyze_episode(
+                    ep,
+                    workspace=ws,
+                    config=cfg,
+                    enable_visual_verify=enable_vis,
+                    expect_video=expect_video,
+                )
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
             unique_rules: List[str] = []
@@ -294,7 +318,8 @@ class BatchQueueManager:
                 # Discard result cleanly if user switched folders while worker was busy
                 if gen != self._scan_gen or episode_id not in self.records:
                     return {}
-                report.save_json(report_path, include_series=False)
+                # Persist lightweight video-QA series so opening review UI is instant (<10ms)
+                report.save_json(report_path, include_series=is_vid_only)
                 rec = self.records[episode_id]
                 rec["status"] = "DONE"
                 rec["verdict"] = report.verdict
@@ -421,9 +446,82 @@ class BatchQueueManager:
         with self._lock:
             item = self.items_by_id.get(episode_id)
             prof = self.profile
+            vcfg = self.video_qa_config
             expect_video = self._batch_expects_video_locked()
         if item is None:
             raise KeyError(f"未知会话 ID: {episode_id}")
+
+        if item.media_type == "video_only" or item.format == "video":
+            rp = self._report_path(episode_id)
+            cached_report: Optional[Dict[str, Any]] = None
+            if rp.exists():
+                try:
+                    cand = json.loads(rp.read_text(encoding="utf-8"))
+                    if isinstance(cand, dict) and isinstance(cand.get("series"), dict) and "motion_mad" in cand["series"]:
+                        cached_report = cand
+                except Exception:
+                    cached_report = None
+
+            if cached_report is not None:
+                vmeta = (cached_report.get("visual_summary") or {}).get("video_qa") or {}
+                t_ser = cached_report["series"].get("t") or [0.0]
+                sec_ser = (cached_report["series"].get("secondary") or {}).get("t") or []
+                is_dual = bool(item.secondary_video_path)
+                res_str = (
+                    f"{vmeta.get('width', 0)}×{vmeta.get('height', 0)}"
+                    if (vmeta.get("width") and vmeta.get("height"))
+                    else "未知分辨率"
+                )
+                desc = (
+                    f"{'双路纯视频第一级硬质检' if is_dual else '纯视频第一级硬质检'}"
+                    f"（{res_str} · {vmeta.get('fps', 30)} FPS · {str(vmeta.get('codec', '')).upper()} · "
+                    f"时长 {cached_report.get('duration_s', 0):.2f}s · 采样 {len(t_ser)} 帧）"
+                )
+                payload = {
+                    "schema_version": "1.0",
+                    "episode_id": item.episode_id,
+                    "title": item.title,
+                    "description": desc,
+                    "source_format": "video-only",
+                    "fps_pose": float(vmeta.get("sample_fps") or 4.0),
+                    "fps_video": float(vmeta.get("fps") or 30.0),
+                    "duration_s": float(cached_report.get("duration_s") or 0.0),
+                    "video_file": item.video_path,
+                    "workspace": cached_report.get("workspace") or {"name": "Pure-Video Level-1 QA", "workspace_check_enabled": False},
+                    "frames": [{"t": float(t), "pos": [0.0, 0.0, 0.0], "quat": [0.0, 0.0, 0.0, 1.0]} for t in t_ser],
+                    "tags": ["video-only", "level1-qa"] + (["dual-camera"] if is_dual else []),
+                    "is_dual_arm": is_dual,
+                    "primary_label": "cam_left" if is_dual else "cam_main",
+                    "secondary_label": "cam_right" if is_dual else "right_hand",
+                    "secondary_video_file": item.secondary_video_path,
+                    "secondary_fps_pose": float(vmeta.get("sample_fps") or 4.0),
+                    "secondary_frames": [{"t": float(t), "pos": [0.0, 0.0, 0.0], "quat": [0.0, 0.0, 0.0, 1.0]} for t in sec_ser],
+                    "device_mode": "video_only",
+                    "has_gripper": False,
+                    "media_type": "video_only",
+                    "available_sources": ["video"],
+                    "active_source": "video",
+                    "recommended_world_up": "z_up",
+                    "server_report": cached_report,
+                }
+                return payload
+
+            ep, rep = analyze_video_episode(
+                Path(item.video_path or item.pose_path),
+                episode_id=item.episode_id,
+                title=item.title,
+                secondary_video_path=Path(item.secondary_video_path) if item.secondary_video_path else None,
+                config=vcfg,
+            )
+            rep.save_json(rp, include_series=True)
+            payload = ep.to_dict()
+            payload["media_type"] = "video_only"
+            payload["available_sources"] = ["video"]
+            payload["active_source"] = "video"
+            payload["recommended_world_up"] = "z_up"
+            payload["server_report"] = rep.to_dict(include_series=True)
+            return payload
+
         has_raw = bool(item.raw_pose_path)
         active_source = "raw" if ((pose_source in ("raw", "auto")) and has_raw) else "merged"
         ep = load_discovered_episode(item, profile=prof, pose_source=active_source)
@@ -474,6 +572,7 @@ class BatchQueueManager:
             cfg_fp = compute_config_fingerprint(
                 self.workspace, self.config, enable_visual_verify=self.enable_visual_verify
             )
+            vid_cfg_fp = compute_video_qa_fingerprint(self.video_qa_config)
 
             return {
                 "root_dir": str(self.root_dir) if self.root_dir else None,
@@ -517,6 +616,7 @@ class BatchQueueManager:
             cfg_fp = compute_config_fingerprint(
                 self.workspace, self.config, enable_visual_verify=self.enable_visual_verify
             )
+            vid_cfg_fp = compute_video_qa_fingerprint(self.video_qa_config)
 
         done_items = [x for x in items if x.get("status") == "DONE"]
         err_items = [x for x in items if x.get("status") == "ERROR"]

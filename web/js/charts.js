@@ -189,15 +189,24 @@ export class TelemetryChart {
     ctx.font = "600 10.5px system-ui, -apple-system, sans-serif";
     ctx.fillText(this.label, left + 2, 12);
 
-    const curIdx = Math.min(
-      this.values.length - 1,
-      Math.max(0, Math.round(fracT * (this.values.length - 1)))
-    );
-    const curVal = this.values[curIdx] ?? 0;
+    // Binary search nearest timestamp index (matches findFrameIndexAt even across timestamp gaps)
+    let lo = 0;
+    let hi = Math.min(this.tSeries.length, this.values.length) - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (this.tSeries[mid] < this.currentT) lo = mid + 1;
+      else hi = mid;
+    }
+    let curIdx = lo;
+    if (curIdx > 0 && Math.abs(this.tSeries[curIdx - 1] - this.currentT) < Math.abs(this.tSeries[curIdx] - this.currentT)) {
+      curIdx -= 1;
+    }
+    const rawCur = this.values[curIdx];
+    const curVal = Number.isFinite(rawCur) ? rawCur : 0;
     const isOver = this.threshold != null && curVal > this.threshold;
     ctx.fillStyle = isOver ? "#f87171" : this.color;
     ctx.font = "600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
-    const readout = `${curVal.toFixed(yMax >= 10 ? 1 : 2)} ${this.unit}`;
+    const readout = Number.isFinite(rawCur) ? `${curVal.toFixed(yMax >= 10 ? 1 : 2)} ${this.unit}` : `-- ${this.unit}`;
     const tw = ctx.measureText(readout).width;
     ctx.fillText(readout, left + plotW - tw, 12);
 

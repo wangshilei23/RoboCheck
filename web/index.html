@@ -120,6 +120,7 @@
             <button class="chip-btn" data-filter="FAIL" type="button">🔴 FAIL 拦截</button>
             <button class="chip-btn" data-filter="WARN" type="button">🟡 WARN 待复核</button>
             <button class="chip-btn" data-filter="PASS" type="button">🟢 PASS 通过</button>
+            <button class="chip-btn" data-filter="video_only" type="button">🎬 纯视频</button>
             <button class="chip-btn" data-filter="unreviewed" type="button">待人工复核</button>
           </div>
           <select class="speed-select" id="batchSortSelect" aria-label="排序方式">
@@ -134,13 +135,13 @@
         <table class="batch-table">
           <thead>
             <tr>
-              <th style="width:46px">#</th>
-              <th>会话 / 相对路径</th>
-              <th style="width:110px">格式与视频</th>
-              <th style="width:90px">队列状态</th>
-              <th style="width:115px">自动结论</th>
+              <th style="width:40px">#</th>
+              <th style="width:28%">会话 / 相对路径</th>
+              <th style="width:108px">格式与视频</th>
+              <th style="width:78px">队列状态</th>
+              <th style="width:108px">自动结论</th>
               <th>检出问题（含视位交叉验证 / 小毛刺 / 跳变 / 越界）</th>
-              <th style="width:170px">复核与操作</th>
+              <th style="width:154px">复核与操作</th>
             </tr>
           </thead>
           <tbody id="batchTableBody">
@@ -152,9 +153,32 @@
 
     <!-- VIEW B: Single-Episode 3D Inspector Split Workspace -->
     <main class="workspace" id="inspectorView">
-      <!-- Left: Three.js 3D Sandbox -->
+      <!-- Left: Three.js 3D Sandbox (auto-switches to Full-Width Video Stage for pure-video QA) -->
       <section class="pane pane-3d" id="pane3d">
         <div class="viewport-3d" id="viewport3d"></div>
+
+        <!-- Full-Width Pure-Video Level-1 QA Stage (hidden during 3D pose review) -->
+        <div class="video-only-stage" id="videoOnlyStage" hidden>
+          <div class="video-stage-bar">
+            <span class="stage-pill">🎬 纯视频第一级硬质检</span>
+            <span class="stage-meta mono" id="videoStageMeta">--</span>
+          </div>
+          <div class="video-stage-host" id="videoOnlySlotHost"></div>
+          <div class="hud-panel video-stage-hud" id="videoStageHud">
+            <div class="hud-row">
+              <span class="hud-k">运动能量 MAD</span>
+              <span class="hud-v" id="hudVidMad">0.00</span>
+            </div>
+            <div class="hud-row">
+              <span class="hud-k">亮度 / 清晰度</span>
+              <span class="hud-v" id="hudVidQual">Luma -- · Sharp --</span>
+            </div>
+            <div class="hud-row">
+              <span class="hud-k">当前画面状态</span>
+              <span class="hud-v" id="hudVidStatus">OK</span>
+            </div>
+          </div>
+        </div>
 
         <!-- Top-left floating camera & layer controls -->
         <div class="overlay-bar overlay-top-left">
@@ -240,7 +264,7 @@
       <!-- Right: Dual/Single Video + Charts + Report/Sliders -->
       <aside class="pane pane-right">
         <!-- Card 1: Synchronized First-Person Video (Single OR Side-by-Side L+R) -->
-        <div class="card card-video">
+        <div class="card card-video" id="cardVideo">
           <div class="card-head">
             <span class="card-title" id="videoCardTitle">第一视角同步视频</span>
             <span class="card-meta" id="videoMeta">30 FPS · H.264</span>
@@ -277,7 +301,7 @@
             <button class="tab-btn active" data-tab="report" type="button">
               体检报告 <span class="badge" id="eventCountBadge">0</span>
             </button>
-            <button class="tab-btn" data-tab="fence" type="button">
+            <button class="tab-btn" data-tab="fence" id="tabBtnFence" type="button">
               机械臂围栏参数
             </button>
           </div>
