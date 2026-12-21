@@ -18,6 +18,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from robocheck.alignment import quat_mul_xyzw, solve_hand_eye_extrinsic
+from robocheck.loaders.lerobot_loader import (
+    discover_lerobot_dataset,
+    is_lerobot_dataset_root,
+    load_lerobot_dataset_episode,
+)
+from robocheck.loaders.mcap_loader import is_mcap_file, load_mcap_episode
 from robocheck.loaders.parsers import (
     MappingProfile,
     load_csv_episode,
@@ -79,7 +85,7 @@ _SKIP_NAME_TOKENS = (
 )
 
 _VIDEO_EXTS: Set[str] = {".mp4", ".avi", ".mkv", ".mov", ".webm"}
-_POSE_EXTS: Set[str] = {".csv", ".json", ".jsonl", ".ndjson", ".txt", ".h5", ".hdf5", ".parquet"}
+_POSE_EXTS: Set[str] = {".csv", ".json", ".jsonl", ".ndjson", ".txt", ".h5", ".hdf5", ".parquet", ".mcap"}
 
 _TRAJ_DIR_TOKENS = ("traj", "pose", "vive", "track", "odom", "slam", "kinematics")
 _VIDEO_DIR_CANDIDATES = ("rgb_images", "rgb", "video", "videos", "camera", "images")
@@ -107,6 +113,8 @@ class DiscoveredItem:
     secondary_video_path: Optional[str] = None
     secondary_gripper_path: Optional[str] = None
     media_type: str = "pose"  # "pose" | "video_only"
+    lerobot_root: Optional[str] = None
+    lerobot_episode_index: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -167,6 +175,9 @@ def _looks_like_trajectory_file(path: Path) -> bool:
         return False
     if any(tok in name_low for tok in _SKIP_NAME_TOKENS):
         return False
+
+    if ext == ".mcap":
+        return is_mcap_file(path)
 
     if ext in (".h5", ".hdf5", ".parquet"):
         return True
@@ -424,6 +435,7 @@ def discover_directory(
     cap = max(1, int(max_episodes))
     discovered_all: List[DiscoveredItem] = []
     used_ids: Set[str] = set()
+    lerobot_roots: Set[Path] = set()
 
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(
@@ -431,6 +443,31 @@ def discover_directory(
             if d.lower() not in _SKIP_DIRS_LOWER and not d.startswith(".")
         )
         cur_dir = Path(dirpath)
+
+        # Native LeRobot v2 / v3 dataset root detection (meta/info.json + data/ + videos/)
+        if is_lerobot_dataset_root(cur_dir):
+            lerobot_roots.add(cur_dir.resolve())
+            lr_entries = discover_lerobot_dataset(cur_dir, root, max_episodes=cap)
+            for entry in lr_entries:
+                ep_id = _make_unique_id(entry["raw_id"], used_ids)
+                discovered_all.append(
+                    DiscoveredItem(
+                        episode_id=ep_id,
+                        title=entry["title"],
+                        rel_path=entry["rel_path"],
+                        format="lerobot",
+                        pose_path=entry["data_path"],
+                        video_path=entry["video_path"],
+                        secondary_video_path=entry["secondary_video_path"],
+                        size_bytes=int(entry["size_bytes"]),
+                        media_type="pose",
+                        lerobot_root=entry["dataset_root"],
+                        lerobot_episode_index=int(entry["episode_index"]),
+                    )
+                )
+            # Do not descend into data/ or videos/ inside a LeRobot dataset root
+            dirnames[:] = []
+            continue
 
         pose_files = [
             cur_dir / fn
@@ -467,7 +504,8 @@ def discover_directory(
         for pf in pose_files:
             ext = pf.suffix.lower()
             fmt = (
-                "lerobot" if ext == ".parquet"
+                "mcap" if ext == ".mcap"
+                else "lerobot" if ext == ".parquet"
                 else "hdf5" if ext in (".h5", ".hdf5")
                 else "tum" if ext == ".txt"
                 else "jsonl" if ext in (".jsonl", ".ndjson")
@@ -513,7 +551,7 @@ def discover_directory(
     # Second pass: discover standalone pure-video files (not already paired to any pose session)
     claimed_videos: Set[Path] = set()
     claimed_video_dirs: Set[Path] = set()
-    pose_session_dirs: Set[Path] = set()
+    pose_session_dirs: Set[Path] = set(lerobot_roots)
     for it in discovered_all:
         if it.video_path:
             try:
@@ -702,6 +740,8 @@ def _load_single_arm(
         return load_csv_episode(pose_path, video_path=video_path, profile=profile, episode_id=episode_id)
     if fmt in ("json", "jsonl"):
         return load_json_episode(pose_path, video_path=video_path, profile=profile, episode_id=episode_id)
+    if fmt == "mcap":
+        return load_mcap_episode(pose_path, video_path=video_path, profile=profile, episode_id=episode_id)
     if fmt == "hdf5":
         return load_hdf5_episode(pose_path, video_path=video_path, profile=profile, episode_id=episode_id)
     if fmt == "lerobot":
@@ -929,6 +969,17 @@ def load_discovered_episode(
             video_name_hint=profile.video_name_hint if profile else None,
             pose_name_hint=profile.pose_name_hint if profile else None,
             gripper_name_hint=profile.gripper_name_hint if profile else None,
+        )
+
+    if fmt == "lerobot" and item.lerobot_root:
+        return load_lerobot_dataset_episode(
+            data_path=pose_path,
+            dataset_root=Path(item.lerobot_root),
+            episode_index=item.lerobot_episode_index,
+            video_path=video_path,
+            secondary_video_path=Path(item.secondary_video_path) if item.secondary_video_path else None,
+            profile=eff_profile,
+            episode_id=item.episode_id,
         )
 
     if not item.is_dual_arm or not item.secondary_pose_path:
