@@ -50,9 +50,12 @@ class TestPureVideoLevel1QA(unittest.TestCase):
             bad.write_bytes(b"not-a-valid-mp4-container" * 20)
             ep, rep = analyze_video_episode(bad, episode_id="corrupt")
             self.assertEqual(ep.device_mode, "video_only")
-            self.assertEqual(rep.verdict, "FAIL")
-            self.assertEqual(rep.health_score, 0)
-            self.assertIn("video_unreadable", {e.rule for e in rep.events})
+            if self.ffmpeg:
+                self.assertEqual(rep.verdict, "FAIL")
+                self.assertEqual(rep.health_score, 0)
+                self.assertIn("video_unreadable", {e.rule for e in rep.events})
+            else:
+                self.assertGreaterEqual(len(rep.system_notices), 1)
 
     def test_clean_black_frozen_overexposed_short_videos(self) -> None:
         if not self.ffmpeg:
