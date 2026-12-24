@@ -19,6 +19,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Line2 } from "three/addons/lines/Line2.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineGeometry } from "three/addons/lines/LineGeometry.js";
+import { RobotArmVisualizer } from "./robot_arm_3d.js";
 
 const COLOR_GUIDE_LEFT = new THREE.Color(0x38bdf8);
 const COLOR_GUIDE_RIGHT = new THREE.Color(0xfb923c);
@@ -318,6 +319,7 @@ export class TrajectoryViewer3D {
       useHeatmap: true,
       armFilter: "both",
       separateDualOrigin: true,
+      compactTrajectory: false,
     };
 
     // Persistent device rig config (synced with backend `/api/device_rig`)
@@ -348,14 +350,20 @@ export class TrajectoryViewer3D {
     const w = Math.max(100, container.clientWidth);
     const h = Math.max(100, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.005, 40);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "default" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this._basePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this._lowResActive = false;
+    this.renderer.setPixelRatio(this._basePixelRatio);
     this.renderer.setSize(w, h);
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
+    this.controls.dampingFactor = 0.22;
+    this.controls.rotateSpeed = 1.15;
+    this.controls.zoomSpeed = 1.15;
+    this.controls.zoomToCursor = true;
+    this.controls.screenSpacePanning = true;
     this.controls.maxDistance = 8.0;
     this.controls.minDistance = 0.1;
 
@@ -382,17 +390,21 @@ export class TrajectoryViewer3D {
     this.controls.addEventListener("change", () => this.requestRender());
     this.controls.addEventListener("start", () => {
       this._isInteracting = true;
+      if (this._basePixelRatio > 1.05 && !this._lowResActive) {
+        this._lowResActive = true;
+        this.renderer.setPixelRatio(1);
+      }
       this.requestRender(4);
     });
     this.controls.addEventListener("end", () => {
       this._isInteracting = false;
-      this.requestRender(36);
+      this.requestRender(16);
     });
-    this.renderer.domElement.addEventListener("wheel", () => this.requestRender(30), { passive: true });
+    this.renderer.domElement.addEventListener("wheel", () => this.requestRender(18), { passive: true });
     this.renderer.domElement.addEventListener(
       "pointermove",
       () => {
-        if (this._isInteracting) this.requestRender(4);
+        if (this._isInteracting) this.requestRender(2);
       },
       { passive: true }
     );
@@ -438,6 +450,12 @@ export class TrajectoryViewer3D {
 
     this.refCursor = this._buildRefCursor();
     this.robotRoot.add(this.refCursor);
+
+    // Z-up simulation root for official STL robot arms (always upright in both z_up & y_up modes!)
+    this.simRoot = new THREE.Group();
+    this.simRoot.rotation.x = -Math.PI / 2;
+    this.scene.add(this.simRoot);
+    this.robotSimViz = new RobotArmVisualizer(this.simRoot);
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
@@ -718,6 +736,88 @@ export class TrajectoryViewer3D {
     }
   }
 
+  async enableRobotSimulation(model, simResult, focusCamera = true) {
+    if (!model || !simResult) return;
+    await this.robotSimViz.loadModel(model, Boolean(simResult.is_dual_arm));
+    this.robotSimViz.setBasePoses(
+      simResult.left?.base_pos,
+      simResult.left?.base_yaw_deg,
+      simResult.right?.base_pos,
+      simResult.right?.base_yaw_deg
+    );
+    if (!this.options.compactTrajectory) {
+      this.options.compactTrajectory = true;
+      if (this.episode && this.report) {
+        this.updateData(this.episode, this.report);
+      }
+    }
+    if (focusCamera) {
+      this.focusIncludingRobotSim();
+    }
+    this.requestRender(4);
+  }
+
+  disableRobotSimulation() {
+    const wasEnabled = this.robotSimViz.enabled;
+    this.robotSimViz.clear();
+    if (this.options.compactTrajectory) {
+      this.options.compactTrajectory = false;
+      if (this.episode && this.report) {
+        this.updateData(this.episode, this.report);
+      }
+    }
+    if (wasEnabled) this.requestRender(2);
+  }
+
+  updateRobotSimFrame(leftKf, rightKf = null) {
+    if (!this.robotSimViz.enabled) return;
+    this.robotSimViz.applyFrames(leftKf, rightKf);
+    this.requestRender();
+  }
+
+  focusIncludingRobotSim() {
+    this.robotRoot.updateMatrixWorld(true);
+    const box = this.robotSimViz.getWorldBox();
+    const tmp = new THREE.Vector3();
+    if (this.episode?.frames?.length) {
+      const step = Math.max(1, Math.floor(this.episode.frames.length / 80));
+      for (let i = 0; i < this.episode.frames.length; i += step) {
+        const p = this._getDisplayPos(i, "left");
+        if (p.every(Number.isFinite)) {
+          tmp.set(p[0], p[1], p[2]).applyMatrix4(this.robotRoot.matrixWorld);
+          box.expandByPoint(tmp);
+        }
+      }
+      if (this.episode.is_dual_arm && this.episode.secondary_frames?.length) {
+        const stepR = Math.max(1, Math.floor(this.episode.secondary_frames.length / 80));
+        for (let i = 0; i < this.episode.secondary_frames.length; i += stepR) {
+          const p = this._getDisplayPos(i, "right");
+          if (p.every(Number.isFinite)) {
+            tmp.set(p[0], p[1], p[2]).applyMatrix4(this.robotRoot.matrixWorld);
+            box.expandByPoint(tmp);
+          }
+        }
+      }
+    }
+    if (box.isEmpty()) return;
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const span = Math.max(0.75, size.length());
+    this.grid.position.set(center.x, box.min.y - 0.01, center.z);
+    this.controls.target.copy(center);
+    const { fwd, left, up } = this._getOperatorBasisWorld();
+    const dist = Math.max(1.05, span * 1.32);
+    this.camera.position
+      .copy(center)
+      .addScaledVector(fwd, -dist * 0.85)
+      .addScaledVector(left, -dist * 0.55)
+      .addScaledVector(up, dist * 0.55);
+    this.controls.update();
+    this.requestRender(4);
+  }
+
   setCameraPreset(preset) {
     const target = this.controls.target.clone();
     const dist = Math.max(0.55, this.camera.position.distanceTo(target) || 1.2);
@@ -898,10 +998,10 @@ export class TrajectoryViewer3D {
     const validPts = [];
     const sampledFrameIndices = [];
 
-    // Lossless display thinning for very long trajectories (>4000 frames) so integrated GPUs
-    // stay smooth while ALWAYS preserving start, end, and every flagged anomaly frame.
-    const maxDisplayPts = 3600;
-    const stride = frames.length > 4000 ? Math.max(2, Math.ceil(frames.length / maxDisplayPts)) : 1;
+    // Lossless display thinning for long trajectories (>1400 frames) so laptop GPUs
+    // stay 60fps smooth while ALWAYS preserving start, end, and every flagged anomaly frame.
+    const maxDisplayPts = 1200;
+    const stride = frames.length > 1400 ? Math.max(2, Math.ceil(frames.length / maxDisplayPts)) : 1;
 
     for (let i = 0; i < frames.length; i++) {
       const fl = flags[i] || [];
@@ -940,15 +1040,18 @@ export class TrajectoryViewer3D {
     const resW = Math.max(100, this.container.clientWidth || 800);
     const resH = Math.max(100, this.container.clientHeight || 600);
 
+    const guideWidth = this.options.compactTrajectory ? 1.8 : 2.8;
+    const walkedWidth = this.options.compactTrajectory ? 3.2 : 4.8;
+
     // 1. Full path guide (bold crisp translucent Line2)
     const guideGeo = new LineGeometry();
     guideGeo.setPositions(positions);
     guideGeo.setColors(guideColors);
     const guideMat = new LineMaterial({
       vertexColors: true,
-      linewidth: 3.0,
+      linewidth: guideWidth,
       transparent: true,
-      opacity: 0.48,
+      opacity: this.options.compactTrajectory ? 0.38 : 0.48,
       depthWrite: false,
       resolution: new THREE.Vector2(resW, resH),
     });
@@ -964,7 +1067,7 @@ export class TrajectoryViewer3D {
     walkedGeo.instanceCount = 1;
     const walkedMat = new LineMaterial({
       vertexColors: true,
-      linewidth: 5.2,
+      linewidth: walkedWidth,
       resolution: new THREE.Vector2(resW, resH),
     });
     this.thickLineMaterials.push(walkedMat);
@@ -1241,6 +1344,10 @@ export class TrajectoryViewer3D {
     } else if (this._dampingTicks > 0) {
       this._dampingTicks -= 1;
       this._rafId = requestAnimationFrame(this._renderFrame);
+    } else if (this._lowResActive) {
+      this._lowResActive = false;
+      this.renderer.setPixelRatio(this._basePixelRatio);
+      this.renderer.render(this.scene, this.camera);
     }
   }
 

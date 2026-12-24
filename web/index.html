@@ -37,9 +37,9 @@
         <button class="view-btn active" id="btnViewInspector" type="button">🧊 单条 3D 复核</button>
       </div>
 
-      <!-- Inspector Quick Context: Built-in Demos OR Active Batch Review Strip -->
-      <div class="demo-switcher" id="demoSwitcher" aria-label="演示样例切换">
-        <span class="muted-hint">正在加载样例...</span>
+      <!-- Inspector Quick Context: Compact Built-in Demo Select (auto-hidden when reviewing batch/local) -->
+      <div class="demo-switcher" id="demoSwitcher" aria-label="演示样例切换" hidden>
+        <select class="speed-select demo-select" id="demoSelect" aria-label="内置样例切换"></select>
       </div>
 
       <div class="review-strip" id="reviewStrip" hidden>
@@ -209,7 +209,7 @@
             <span>双手展开视图</span>
           </label>
 
-          <label class="toggle-chip">
+          <label class="toggle-chip" id="wrapChkFence">
             <input type="checkbox" id="chkFence" checked />
             <span>安全围栏</span>
           </label>
@@ -301,8 +301,11 @@
             <button class="tab-btn active" data-tab="report" type="button">
               体检报告 <span class="badge" id="eventCountBadge">0</span>
             </button>
+            <button class="tab-btn" data-tab="robotsim" id="tabBtnRobotSim" type="button" hidden>
+              🦾 机械臂模拟
+            </button>
             <button class="tab-btn" data-tab="fence" id="tabBtnFence" type="button">
-              机械臂围栏参数
+              工作区围栏参数
             </button>
           </div>
 
@@ -315,7 +318,60 @@
             <div class="events-list" id="eventsList"></div>
           </div>
 
-          <!-- Tab B: Real-Time Workspace Fence Sliders -->
+          <!-- Tab B: On-Demand UMI Robot Arm Kinematic Preview (Official STL + Custom URDF) -->
+          <div class="tab-body" id="tabRobotSim">
+            <div class="rsim-head">
+              <label class="toggle-chip rsim-enable-chip" title="仅在开启时才计算逆解，不拖慢批量质检，不改变原质检结论">
+                <input type="checkbox" id="chkRobotSimEnable" />
+                <span>启用 3D 机械臂模拟</span>
+              </label>
+              <select class="speed-select rsim-model-select" id="robotModelSelect" aria-label="选择机械臂机型"></select>
+            </div>
+            <div class="rsim-actions">
+              <button class="chip-btn" id="btnRobotAutoBase" type="button" title="根据当前 UMI 轨迹自动估算底座最佳摆放位置与朝向">🎯 自动摆底座</button>
+              <button class="chip-btn" id="btnRobotFocus" type="button" title="调整 3D 镜头适配完整机械臂与轨迹">🎥 适配视野</button>
+              <label class="chip-btn rsim-upload-btn" for="inputImportUrdf" title="可同时选中 1 个 .urdf 文件及对应的多个 .stl 网格文件一起导入">
+                📦 导入 URDF
+              </label>
+              <input id="inputImportUrdf" type="file" accept=".urdf,.xml,.stl,.obj,.glb,.gltf" multiple hidden />
+            </div>
+            <div class="muted-hint" id="robotSimHint">
+              默认关闭（0 耗时）。开启后加载官方 STL 外壳并按当前 UMI 轨迹求解 6 轴逆解，仅供参考预演，不改变质检结论。
+            </div>
+            <div class="rsim-summary" id="robotSimSummary" hidden></div>
+            <div class="rsim-arm-switch" id="robotSimArmSwitch" hidden>
+              <span class="muted-hint">仪表监控手臂：</span>
+              <div class="btn-group">
+                <button class="chip-btn active" data-sim-arm="left" type="button">左手臂 L</button>
+                <button class="chip-btn" data-sim-arm="right" type="button">右手臂 R</button>
+              </div>
+            </div>
+            <div class="rsim-joints" id="robotJointBars" hidden></div>
+            <div class="sliders-grid rsim-sliders" id="robotBaseSliders" hidden>
+              <label class="slider-item">
+                <span>底座偏移 X (前后)</span><strong id="valSimBx">0.00 m</strong>
+                <input type="range" id="slSimBx" min="-0.80" max="0.80" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <span>底座偏移 Y (左右)</span><strong id="valSimBy">0.00 m</strong>
+                <input type="range" id="slSimBy" min="-0.80" max="0.80" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <span>底座高度 Z (上下)</span><strong id="valSimBz">0.00 m</strong>
+                <input type="range" id="slSimBz" min="-0.60" max="0.60" step="0.02" value="0" />
+              </label>
+              <label class="slider-item">
+                <span>底座朝向 Yaw</span><strong id="valSimYaw">0°</strong>
+                <input type="range" id="slSimYaw" min="-180" max="180" step="5" value="0" />
+              </label>
+              <label class="slider-item" id="wrapSimSpacing" hidden>
+                <span>双臂底座间距</span><strong id="valSimSpacing">0.60 m</strong>
+                <input type="range" id="slSimSpacing" min="0.30" max="1.20" step="0.02" value="0.60" />
+              </label>
+            </div>
+          </div>
+
+          <!-- Tab C: Real-Time Workspace Fence Sliders -->
           <div class="tab-body" id="tabFence">
             <div class="fence-head">
               <label class="toggle-chip" title="相对原点手持数据（如归零 TUM）默认关闭绝对底座越界告警，可随时手动开启">

@@ -29,6 +29,7 @@ from robocheck.batch import BatchQueueManager
 from robocheck.device_rig import DeviceRigStore
 from robocheck.loaders.discovery import DEFAULT_MAX_EPISODES
 from robocheck.mock_gen import _find_ffmpeg
+from robocheck.robot_sim import RobotLibrary, simulate_episode_robots
 
 
 _LOCAL_ORIGIN_RE = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$", re.IGNORECASE)
@@ -188,6 +189,10 @@ class RoboCheckServer(ThreadingHTTPServer):
         self.web_dir = Path(web_dir).resolve()
         self.queue = queue
         self.device_rig = DeviceRigStore(queue.cache_root)
+        self.robot_lib = RobotLibrary(
+            builtin_root=self.web_dir / "assets" / "robots",
+            custom_root=queue.cache_root / "custom_robots",
+        )
         self.default_root = Path(default_root).resolve() if default_root else None
         self.video_cache = VideoTranscodeCache()
         super().__init__(server_address, RoboCheckRequestHandler)
@@ -338,6 +343,8 @@ class RoboCheckRequestHandler(BaseHTTPRequestHandler):
             ".json": "application/json; charset=utf-8",
             ".mp4": "video/mp4",
             ".svg": "image/svg+xml",
+            ".stl": "model/stl",
+            ".urdf": "application/xml; charset=utf-8",
         }.get(ext)
         self._serve_file_with_range(target, content_type=ctype, no_cache=(ext in (".html", ".js", ".css")))
 
@@ -374,6 +381,27 @@ class RoboCheckRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/device_rig":
                 self._send_json(self.server.device_rig.to_public_payload())
+                return
+
+            if path == "/api/robots":
+                self._send_json({"robots": self.server.robot_lib.list_robots()})
+                return
+
+            if path == "/api/robot/asset":
+                rid = (qs.get("robot_id") or [""])[0]
+                fname = (qs.get("file") or [""])[0]
+                asset_path = self.server.robot_lib.resolve_custom_asset(rid, fname)
+                if not asset_path:
+                    self._send_json({"error": "Robot mesh asset not found"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                ext = asset_path.suffix.lower()
+                ctype = {
+                    ".stl": "model/stl",
+                    ".obj": "text/plain; charset=utf-8",
+                    ".glb": "model/gltf-binary",
+                    ".gltf": "model/gltf+json",
+                }.get(ext)
+                self._serve_file_with_range(asset_path, content_type=ctype)
                 return
 
             if path == "/api/device_rig/asset":
@@ -512,6 +540,44 @@ class RoboCheckRequestHandler(BaseHTTPRequestHandler):
                 note = str(body.get("note") or "")
                 rec = self.server.queue.set_review(ep_id, rev, note=note)
                 self._send_json({"item": rec, "status": self.server.queue.get_status()})
+                return
+
+            if path == "/api/robot/simulate":
+                robot_id = str(body.get("robot_id") or "agilex_piper")
+                model = self.server.robot_lib.get_robot(robot_id)
+                if not model:
+                    self._send_json({"error": f"Unknown robot_id: {robot_id}"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                frames = body.get("frames") or []
+                if not isinstance(frames, list) or len(frames) < 2:
+                    self._send_json({"error": "需要至少 2 帧位姿数据"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                res = simulate_episode_robots(
+                    model=model,
+                    frames=frames,
+                    secondary_frames=body.get("secondary_frames") or None,
+                    world_up=str(body.get("world_up") or "z_up"),
+                    left_base_pos=body.get("left_base_pos"),
+                    left_base_yaw_deg=body.get("left_base_yaw_deg"),
+                    right_base_pos=body.get("right_base_pos"),
+                    right_base_yaw_deg=body.get("right_base_yaw_deg"),
+                    dual_spacing_m=body.get("dual_spacing_m"),
+                )
+                self._send_json(res)
+                return
+
+            if path == "/api/robot/import_urdf":
+                urdf_xml = str(body.get("urdf_xml") or "")
+                if not urdf_xml.strip():
+                    self._send_json({"error": "请提供 URDF XML 文件内容"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                entry = self.server.robot_lib.import_custom_urdf(
+                    urdf_filename=str(body.get("urdf_filename") or "custom_arm.urdf"),
+                    urdf_xml=urdf_xml,
+                    display_name=body.get("display_name"),
+                    mesh_files=body.get("mesh_files") or None,
+                )
+                self._send_json({"robot": entry, "robots": self.server.robot_lib.list_robots()})
                 return
 
             self._send_json({"error": f"Unknown endpoint: {path}"}, status=HTTPStatus.NOT_FOUND)

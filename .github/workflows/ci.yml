@@ -50,6 +50,8 @@ jobs:
           node --check web/js/viewer3d.js
           node --check web/js/charts.js
           node --check web/js/batch_ui.js
+          node --check web/js/robot_sim.js
+          node --check web/js/robot_arm_3d.js
           node --check web/js/app.js
           node --input-type=module -e "
             import fs from 'fs';

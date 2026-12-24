@@ -1,0 +1,16 @@
+Built-in Robot URDF & STL Mesh Attribution
+==========================================
+
+RoboCheck bundles official open-source robot description files (URDF + STL visual meshes)
+for offline UMI kinematic retargeting preview:
+
+1. AgileX Piper (6-DoF + Parallel Gripper)
+   - Upstream: https://github.com/agilexrobotics/piper_ros (branch: noetic, src/piper_description)
+   - Directory: agilex_piper/
+
+2. RealMan RM65-B (6-DoF Lightweight Cobot)
+   - Upstream: https://github.com/RealManRobot/rm_models (branch: main, RM65/urdf/RM65-B)
+   - Directory: realman_rm65/
+
+All mesh geometry, link transforms, joint angle limits, and nominal velocity limits come
+directly from the upstream official URDF definitions without fabricated kinematics.

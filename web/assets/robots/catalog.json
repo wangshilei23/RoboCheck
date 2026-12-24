@@ -1,0 +1,1727 @@
+{
+  "robots": [
+    {
+      "robot_id": "agilex_piper",
+      "name": "松灵 AgileX Piper (6轴 + 夹爪)",
+      "dof": 6,
+      "builtin": true,
+      "source": "Official agilexrobotics/piper_ros URDF + STL",
+      "approx_reach_m": 0.764,
+      "joint_names": [
+        "joint1",
+        "joint2",
+        "joint3",
+        "joint4",
+        "joint5",
+        "joint6"
+      ],
+      "has_gripper": true,
+      "model": {
+        "robot_id": "agilex_piper",
+        "name": "松灵 AgileX Piper (6轴 + 夹爪)",
+        "urdf_name": "piper",
+        "dof": 6,
+        "source": "Official agilexrobotics/piper_ros URDF + STL",
+        "root_link": "dummy_link",
+        "ee_link": "gripper_base",
+        "approx_reach_m": 0.764,
+        "tcp_offset_xyz": [
+          0.0,
+          0.0,
+          0.1358
+        ],
+        "tcp_offset_rpy": [
+          0.0,
+          -1.5707963267948966,
+          0.0
+        ],
+        "home_q_rad": [
+          0.0,
+          1.35,
+          -1.15,
+          0.0,
+          0.45,
+          0.0
+        ],
+        "links": {
+          "dummy_link": {
+            "name": "dummy_link",
+            "visuals": []
+          },
+          "base_link": {
+            "name": "base_link",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "base_link.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/base_link.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link1": {
+            "name": "link1",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link1.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link1.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link2": {
+            "name": "link2",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link2.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link2.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link3": {
+            "name": "link3",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link3.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link3.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link4": {
+            "name": "link4",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link4.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link4.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link5": {
+            "name": "link5",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link5.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link5.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link6": {
+            "name": "link6",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link6.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link6.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.898039215686275,
+                  0.917647058823529,
+                  0.929411764705882,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "gripper_base": {
+            "name": "gripper_base",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "gripper_base.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/gripper_base.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link7": {
+            "name": "link7",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link7.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link7.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link8": {
+            "name": "link8",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link8.STL",
+                "mesh_url": "assets/robots/agilex_piper/meshes/link8.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  0.792156862745098,
+                  0.819607843137255,
+                  0.933333333333333,
+                  1.0
+                ]
+              }
+            ]
+          }
+        },
+        "chain_joints": [
+          {
+            "name": "base_to_dummy",
+            "type": "fixed",
+            "parent": "dummy_link",
+            "child": "base_link",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.141592653589793,
+            "upper": 3.141592653589793,
+            "velocity": 3.14,
+            "effort": 50.0
+          },
+          {
+            "name": "joint1",
+            "type": "revolute",
+            "parent": "base_link",
+            "child": "link1",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.123
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.618,
+            "upper": 2.618,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint2",
+            "type": "revolute",
+            "parent": "link1",
+            "child": "link2",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              -0.1359,
+              -3.1416
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": 0.0,
+            "upper": 3.14,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint3",
+            "type": "revolute",
+            "parent": "link2",
+            "child": "link3",
+            "origin_xyz": [
+              0.28503,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              -1.7939
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.967,
+            "upper": 0.0,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint4",
+            "type": "revolute",
+            "parent": "link3",
+            "child": "link4",
+            "origin_xyz": [
+              -0.021984,
+              -0.25075,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -1.745,
+            "upper": 1.745,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint5",
+            "type": "revolute",
+            "parent": "link4",
+            "child": "link5",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              -1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -1.22,
+            "upper": 1.22,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint6",
+            "type": "revolute",
+            "parent": "link5",
+            "child": "link6",
+            "origin_xyz": [
+              8.8259e-05,
+              -0.091,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.0944,
+            "upper": 2.0944,
+            "velocity": 3.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint6_to_gripper_base",
+            "type": "fixed",
+            "parent": "link6",
+            "child": "gripper_base",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.141592653589793,
+            "upper": 3.141592653589793,
+            "velocity": 3.14,
+            "effort": 50.0
+          }
+        ],
+        "active_joints": [
+          {
+            "name": "joint1",
+            "type": "revolute",
+            "parent": "base_link",
+            "child": "link1",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.123
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.618,
+            "upper": 2.618,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint2",
+            "type": "revolute",
+            "parent": "link1",
+            "child": "link2",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              -0.1359,
+              -3.1416
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": 0.0,
+            "upper": 3.14,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint3",
+            "type": "revolute",
+            "parent": "link2",
+            "child": "link3",
+            "origin_xyz": [
+              0.28503,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              -1.7939
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.967,
+            "upper": 0.0,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint4",
+            "type": "revolute",
+            "parent": "link3",
+            "child": "link4",
+            "origin_xyz": [
+              -0.021984,
+              -0.25075,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -1.745,
+            "upper": 1.745,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint5",
+            "type": "revolute",
+            "parent": "link4",
+            "child": "link5",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              -1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -1.22,
+            "upper": 1.22,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint6",
+            "type": "revolute",
+            "parent": "link5",
+            "child": "link6",
+            "origin_xyz": [
+              8.8259e-05,
+              -0.091,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.0944,
+            "upper": 2.0944,
+            "velocity": 3.0,
+            "effort": 100.0
+          }
+        ],
+        "gripper_joints": [
+          {
+            "name": "joint7",
+            "type": "prismatic",
+            "parent": "gripper_base",
+            "child": "link7",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.1358
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": 0.0,
+            "upper": 0.035,
+            "velocity": 1.0,
+            "effort": 10.0
+          },
+          {
+            "name": "joint8",
+            "type": "prismatic",
+            "parent": "gripper_base",
+            "child": "link8",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.1358
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              -3.1416
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            "lower": -0.035,
+            "upper": 0.0,
+            "velocity": 1.0,
+            "effort": 10.0
+          }
+        ],
+        "render_joints": [
+          {
+            "name": "base_to_dummy",
+            "type": "fixed",
+            "parent": "dummy_link",
+            "child": "base_link",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.141592653589793,
+            "upper": 3.141592653589793,
+            "velocity": 3.14,
+            "effort": 50.0
+          },
+          {
+            "name": "joint1",
+            "type": "revolute",
+            "parent": "base_link",
+            "child": "link1",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.123
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.618,
+            "upper": 2.618,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint2",
+            "type": "revolute",
+            "parent": "link1",
+            "child": "link2",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              -0.1359,
+              -3.1416
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": 0.0,
+            "upper": 3.14,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint3",
+            "type": "revolute",
+            "parent": "link2",
+            "child": "link3",
+            "origin_xyz": [
+              0.28503,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              -1.7939
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.967,
+            "upper": 0.0,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint4",
+            "type": "revolute",
+            "parent": "link3",
+            "child": "link4",
+            "origin_xyz": [
+              -0.021984,
+              -0.25075,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -1.745,
+            "upper": 1.745,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint5",
+            "type": "revolute",
+            "parent": "link4",
+            "child": "link5",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              -1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -1.22,
+            "upper": 1.22,
+            "velocity": 5.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint6",
+            "type": "revolute",
+            "parent": "link5",
+            "child": "link6",
+            "origin_xyz": [
+              8.8259e-05,
+              -0.091,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.0944,
+            "upper": 2.0944,
+            "velocity": 3.0,
+            "effort": 100.0
+          },
+          {
+            "name": "joint6_to_gripper_base",
+            "type": "fixed",
+            "parent": "link6",
+            "child": "gripper_base",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.141592653589793,
+            "upper": 3.141592653589793,
+            "velocity": 3.14,
+            "effort": 50.0
+          },
+          {
+            "name": "joint7",
+            "type": "prismatic",
+            "parent": "gripper_base",
+            "child": "link7",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.1358
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": 0.0,
+            "upper": 0.035,
+            "velocity": 1.0,
+            "effort": 10.0
+          },
+          {
+            "name": "joint8",
+            "type": "prismatic",
+            "parent": "gripper_base",
+            "child": "link8",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.1358
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              -3.1416
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              -1.0
+            ],
+            "lower": -0.035,
+            "upper": 0.0,
+            "velocity": 1.0,
+            "effort": 10.0
+          }
+        ]
+      }
+    },
+    {
+      "robot_id": "realman_rm65",
+      "name": "睿尔曼 RM65-B (6轴协作臂)",
+      "dof": 6,
+      "builtin": true,
+      "source": "Official RealManRobot/rm_models URDF + STL",
+      "approx_reach_m": 0.69,
+      "joint_names": [
+        "joint_1",
+        "joint_2",
+        "joint_3",
+        "joint_4",
+        "joint_5",
+        "joint_6"
+      ],
+      "has_gripper": false,
+      "model": {
+        "robot_id": "realman_rm65",
+        "name": "睿尔曼 RM65-B (6轴协作臂)",
+        "urdf_name": "RM65-B",
+        "dof": 6,
+        "source": "Official RealManRobot/rm_models URDF + STL",
+        "root_link": "base_link",
+        "ee_link": "link_6",
+        "approx_reach_m": 0.69,
+        "tcp_offset_xyz": [
+          0.0,
+          0.0,
+          0.08
+        ],
+        "tcp_offset_rpy": [
+          0.0,
+          -1.5707963267948966,
+          0.0
+        ],
+        "home_q_rad": [
+          0.0,
+          -0.45,
+          -1.15,
+          0.0,
+          -0.55,
+          0.0
+        ],
+        "links": {
+          "base_link": {
+            "name": "base_link",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "base_link.STL",
+                "mesh_url": "assets/robots/realman_rm65/meshes/base_link.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link_1": {
+            "name": "link_1",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link_1.STL",
+                "mesh_url": "assets/robots/realman_rm65/meshes/link_1.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link_2": {
+            "name": "link_2",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link_2.STL",
+                "mesh_url": "assets/robots/realman_rm65/meshes/link_2.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link_3": {
+            "name": "link_3",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link_3.STL",
+                "mesh_url": "assets/robots/realman_rm65/meshes/link_3.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link_4": {
+            "name": "link_4",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link_4.STL",
+                "mesh_url": "assets/robots/realman_rm65/meshes/link_4.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link_5": {
+            "name": "link_5",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link_5.STL",
+                "mesh_url": "assets/robots/realman_rm65/meshes/link_5.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            ]
+          },
+          "link_6": {
+            "name": "link_6",
+            "visuals": [
+              {
+                "origin_xyz": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "origin_rpy": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "mesh_file": "link_6.STL",
+                "mesh_url": "assets/robots/realman_rm65/meshes/link_6.STL",
+                "scale": [
+                  1.0,
+                  1.0,
+                  1.0
+                ],
+                "rgba": [
+                  1.0,
+                  1.0,
+                  1.0,
+                  1.0
+                ]
+              }
+            ]
+          }
+        },
+        "chain_joints": [
+          {
+            "name": "joint_1",
+            "type": "revolute",
+            "parent": "base_link",
+            "child": "link_1",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.2405
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.106,
+            "upper": 3.106,
+            "velocity": 3.14,
+            "effort": 60.0
+          },
+          {
+            "name": "joint_2",
+            "type": "revolute",
+            "parent": "link_1",
+            "child": "link_2",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              -1.5708,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.2689,
+            "upper": 2.2689,
+            "velocity": 3.14,
+            "effort": 60.0
+          },
+          {
+            "name": "joint_3",
+            "type": "revolute",
+            "parent": "link_2",
+            "child": "link_3",
+            "origin_xyz": [
+              0.256,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              1.5708
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.356,
+            "upper": 2.356,
+            "velocity": 3.14,
+            "effort": 30.0
+          },
+          {
+            "name": "joint_4",
+            "type": "revolute",
+            "parent": "link_3",
+            "child": "link_4",
+            "origin_xyz": [
+              0.0,
+              -0.21,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.106,
+            "upper": 3.106,
+            "velocity": 3.14,
+            "effort": 10.0
+          },
+          {
+            "name": "joint_5",
+            "type": "revolute",
+            "parent": "link_4",
+            "child": "link_5",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              -1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.234,
+            "upper": 2.234,
+            "velocity": 3.14,
+            "effort": 10.0
+          },
+          {
+            "name": "joint_6",
+            "type": "revolute",
+            "parent": "link_5",
+            "child": "link_6",
+            "origin_xyz": [
+              0.0,
+              -0.144,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -6.28,
+            "upper": 6.28,
+            "velocity": 3.14,
+            "effort": 10.0
+          }
+        ],
+        "active_joints": [
+          {
+            "name": "joint_1",
+            "type": "revolute",
+            "parent": "base_link",
+            "child": "link_1",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.2405
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.106,
+            "upper": 3.106,
+            "velocity": 3.14,
+            "effort": 60.0
+          },
+          {
+            "name": "joint_2",
+            "type": "revolute",
+            "parent": "link_1",
+            "child": "link_2",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              -1.5708,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.2689,
+            "upper": 2.2689,
+            "velocity": 3.14,
+            "effort": 60.0
+          },
+          {
+            "name": "joint_3",
+            "type": "revolute",
+            "parent": "link_2",
+            "child": "link_3",
+            "origin_xyz": [
+              0.256,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              1.5708
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.356,
+            "upper": 2.356,
+            "velocity": 3.14,
+            "effort": 30.0
+          },
+          {
+            "name": "joint_4",
+            "type": "revolute",
+            "parent": "link_3",
+            "child": "link_4",
+            "origin_xyz": [
+              0.0,
+              -0.21,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.106,
+            "upper": 3.106,
+            "velocity": 3.14,
+            "effort": 10.0
+          },
+          {
+            "name": "joint_5",
+            "type": "revolute",
+            "parent": "link_4",
+            "child": "link_5",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              -1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.234,
+            "upper": 2.234,
+            "velocity": 3.14,
+            "effort": 10.0
+          },
+          {
+            "name": "joint_6",
+            "type": "revolute",
+            "parent": "link_5",
+            "child": "link_6",
+            "origin_xyz": [
+              0.0,
+              -0.144,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -6.28,
+            "upper": 6.28,
+            "velocity": 3.14,
+            "effort": 10.0
+          }
+        ],
+        "gripper_joints": [],
+        "render_joints": [
+          {
+            "name": "joint_1",
+            "type": "revolute",
+            "parent": "base_link",
+            "child": "link_1",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.2405
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.106,
+            "upper": 3.106,
+            "velocity": 3.14,
+            "effort": 60.0
+          },
+          {
+            "name": "joint_2",
+            "type": "revolute",
+            "parent": "link_1",
+            "child": "link_2",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              -1.5708,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.2689,
+            "upper": 2.2689,
+            "velocity": 3.14,
+            "effort": 60.0
+          },
+          {
+            "name": "joint_3",
+            "type": "revolute",
+            "parent": "link_2",
+            "child": "link_3",
+            "origin_xyz": [
+              0.256,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              0.0,
+              0.0,
+              1.5708
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.356,
+            "upper": 2.356,
+            "velocity": 3.14,
+            "effort": 30.0
+          },
+          {
+            "name": "joint_4",
+            "type": "revolute",
+            "parent": "link_3",
+            "child": "link_4",
+            "origin_xyz": [
+              0.0,
+              -0.21,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -3.106,
+            "upper": 3.106,
+            "velocity": 3.14,
+            "effort": 10.0
+          },
+          {
+            "name": "joint_5",
+            "type": "revolute",
+            "parent": "link_4",
+            "child": "link_5",
+            "origin_xyz": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "origin_rpy": [
+              -1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -2.234,
+            "upper": 2.234,
+            "velocity": 3.14,
+            "effort": 10.0
+          },
+          {
+            "name": "joint_6",
+            "type": "revolute",
+            "parent": "link_5",
+            "child": "link_6",
+            "origin_xyz": [
+              0.0,
+              -0.144,
+              0.0
+            ],
+            "origin_rpy": [
+              1.5708,
+              0.0,
+              0.0
+            ],
+            "axis": [
+              0.0,
+              0.0,
+              1.0
+            ],
+            "lower": -6.28,
+            "upper": 6.28,
+            "velocity": 3.14,
+            "effort": 10.0
+          }
+        ]
+      }
+    }
+  ]
+}

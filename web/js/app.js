@@ -16,6 +16,7 @@ import {
 import { TrajectoryViewer3D } from "./viewer3d.js";
 import { TelemetryChart } from "./charts.js";
 import { BatchWorkbench } from "./batch_ui.js";
+import { interpolateSimFrame, simulateEpisodeLocalJS } from "./robot_sim.js";
 
 const RULE_TITLES = {
   position_jump: "定位瞬移跳变",
@@ -77,6 +78,22 @@ const state = {
   hasVideoLeft: false,
   hasVideoRight: false,
   lastTickMs: 0,
+  robotSim: {
+    catalog: [],
+    enabled: false,
+    robotId: "agilex_piper",
+    result: null,
+    activeGaugeArm: "left",
+    autoLeftBase: null,
+    autoRightBase: null,
+    autoYawDeg: 0,
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0,
+    yawDeltaDeg: 0,
+    dualSpacingM: 0.6,
+    solving: false,
+  },
 };
 
 const els = {
@@ -89,6 +106,7 @@ const els = {
   btnBackBatch: document.getElementById("btnBackBatch"),
   reviewEpName: document.getElementById("reviewEpName"),
   demoSwitcher: document.getElementById("demoSwitcher"),
+  demoSelect: document.getElementById("demoSelect"),
   verdictPill: document.getElementById("verdictPill"),
   viewport3d: document.getElementById("viewport3d"),
   fileInput: document.getElementById("fileInput"),
@@ -128,6 +146,7 @@ const els = {
   wrapChkSeparate: document.getElementById("wrapChkSeparate"),
   chkSeparate: document.getElementById("chkSeparate"),
   legendRight: document.getElementById("legendRight"),
+  wrapChkFence: document.getElementById("wrapChkFence"),
   chkFence: document.getElementById("chkFence"),
   chkAligned: document.getElementById("chkAligned"),
   chkRef: document.getElementById("chkRef"),
@@ -152,7 +171,29 @@ const els = {
   hudVidMad: document.getElementById("hudVidMad"),
   hudVidQual: document.getElementById("hudVidQual"),
   hudVidStatus: document.getElementById("hudVidStatus"),
+  tabBtnRobotSim: document.getElementById("tabBtnRobotSim"),
   tabBtnFence: document.getElementById("tabBtnFence"),
+  chkRobotSimEnable: document.getElementById("chkRobotSimEnable"),
+  robotModelSelect: document.getElementById("robotModelSelect"),
+  btnRobotAutoBase: document.getElementById("btnRobotAutoBase"),
+  btnRobotFocus: document.getElementById("btnRobotFocus"),
+  inputImportUrdf: document.getElementById("inputImportUrdf"),
+  robotSimHint: document.getElementById("robotSimHint"),
+  robotSimSummary: document.getElementById("robotSimSummary"),
+  robotSimArmSwitch: document.getElementById("robotSimArmSwitch"),
+  robotJointBars: document.getElementById("robotJointBars"),
+  robotBaseSliders: document.getElementById("robotBaseSliders"),
+  slSimBx: document.getElementById("slSimBx"),
+  slSimBy: document.getElementById("slSimBy"),
+  slSimBz: document.getElementById("slSimBz"),
+  slSimYaw: document.getElementById("slSimYaw"),
+  slSimSpacing: document.getElementById("slSimSpacing"),
+  wrapSimSpacing: document.getElementById("wrapSimSpacing"),
+  valSimBx: document.getElementById("valSimBx"),
+  valSimBy: document.getElementById("valSimBy"),
+  valSimBz: document.getElementById("valSimBz"),
+  valSimYaw: document.getElementById("valSimYaw"),
+  valSimSpacing: document.getElementById("valSimSpacing"),
   videoMeta: document.getElementById("videoMeta"),
   videoGrid: document.getElementById("videoGrid"),
   videoSlotLeft: document.getElementById("videoSlotLeft"),
@@ -242,6 +283,22 @@ function isVideoOnlyEpisode(ep = state.episode) {
   return Boolean(ep && (ep.device_mode === "video_only" || ep.media_type === "video_only"));
 }
 
+function supportsRobotSim(ep = state.episode) {
+  if (!ep || isVideoOnlyEpisode(ep)) return false;
+  if (ep.is_dual_arm || ep.device_mode === "handheld_umi") return true;
+  if (ep.device_mode === "ego_camera" || ep.has_gripper === false) return false;
+  if (state.sourceMode === "demo" || String(ep.source_format || "").toLowerCase().includes("synthetic")) return true;
+  if (ep.workspace && ep.workspace.workspace_check_enabled === false) return true;
+  return false;
+}
+
+function activateInspectorTab(tabKey) {
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabKey));
+  document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
+  const targetId = tabKey === "robotsim" ? "tabRobotSim" : tabKey === "fence" ? "tabFence" : "tabReport";
+  document.getElementById(targetId)?.classList.add("active");
+}
+
 function setInspectorLayoutMode(videoOnly) {
   els.inspectorView.classList.toggle("mode-video-only", videoOnly);
   els.videoOnlyStage.hidden = !videoOnly;
@@ -251,14 +308,17 @@ function setInspectorLayoutMode(videoOnly) {
       els.videoOnlySlotHost.appendChild(els.videoGrid);
     }
     if (els.tabBtnFence) els.tabBtnFence.hidden = true;
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "report"));
-    document.getElementById("tabReport")?.classList.add("active");
-    document.getElementById("tabFence")?.classList.remove("active");
+    if (els.tabBtnRobotSim) els.tabBtnRobotSim.hidden = true;
+    activateInspectorTab("report");
   } else {
     if (els.cardVideo && els.videoGrid.parentElement !== els.cardVideo) {
       els.cardVideo.appendChild(els.videoGrid);
     }
-    if (els.tabBtnFence) els.tabBtnFence.hidden = false;
+    const showSim = supportsRobotSim(state.episode);
+    const showFenceTab = !showSim && state.episode?.device_mode !== "ego_camera" && state.episode?.has_gripper !== false;
+    if (els.tabBtnRobotSim) els.tabBtnRobotSim.hidden = !showSim;
+    if (els.tabBtnFence) els.tabBtnFence.hidden = !showFenceTab;
+    if (els.wrapChkFence) els.wrapChkFence.hidden = !showFenceTab;
     if (state.viewMode === "inspector") {
       viewer3d.setActive(true);
     }
@@ -287,7 +347,7 @@ function setViewMode(mode, fromBatch = false) {
       els.reviewStrip.hidden = false;
     } else {
       state.activeBatchItemId = null;
-      els.demoSwitcher.hidden = false;
+      els.demoSwitcher.hidden = state.serverAvailable && state.sourceMode !== "demo";
       els.reviewStrip.hidden = true;
     }
     requestAnimationFrame(() => {
@@ -303,6 +363,7 @@ function syncSlidersFromState() {
   const cfg = state.config;
   const wsEnabled = ws.workspace_check_enabled !== false;
   els.chkWsEnable.checked = wsEnabled;
+  if (els.chkFence) els.chkFence.checked = wsEnabled;
   const isEgoMode = state.episode?.device_mode === "ego_camera" || state.episode?.has_gripper === false;
   els.wsModeHint.textContent = wsEnabled
     ? "绝对底座围栏检查已开启：拖动滑块实时更新 3D 安全罩并重算告警"
@@ -668,6 +729,7 @@ function renderFrameAtTime(t, syncVideo = false) {
 
   if (!videoOnly) {
     viewer3d.setFrame(idxL, idxR);
+    updateRobotSimVisualAtTime(state.currentT);
   }
   chartPrimary.setPlayhead(state.currentT);
   chartSecondary.setPlayhead(state.currentT);
@@ -911,6 +973,7 @@ async function saveRigConfig(silent = false) {
 
 function loadEpisodeObject(ep, videoUrl = null, secVideoUrl = null) {
   pause();
+  resetRobotSimForNewEpisode();
   state.episode = ep;
   state.workspace = { ...DEFAULT_WORKSPACE, ...(ep.workspace || {}) };
   state.config = { ...DEFAULT_CONFIG };
@@ -989,9 +1052,7 @@ function loadEpisodeObject(ep, videoUrl = null, secVideoUrl = null) {
 async function loadBuiltInDemo(demoEntry) {
   state.activeDemoId = demoEntry.episode_id;
   state.sourceMode = "demo";
-  els.demoSwitcher.querySelectorAll(".demo-pill").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.id === demoEntry.episode_id);
-  });
+  if (els.demoSelect) els.demoSelect.value = demoEntry.episode_id;
 
   try {
     const resp = await fetch(`demos/${demoEntry.json_file}`);
@@ -1010,23 +1071,26 @@ async function initDemos() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const manifest = await resp.json();
     state.demos = manifest.demos || [];
-    els.demoSwitcher.innerHTML = state.demos
-      .map((d, i) => {
-        const shortName = d.title.split("·")[0].trim();
-        return `<button class="demo-pill" data-id="${d.episode_id}" type="button">0${i + 1} ${shortName}</button>`;
-      })
-      .join("");
-    els.demoSwitcher.querySelectorAll(".demo-pill").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const entry = state.demos.find((d) => d.episode_id === btn.dataset.id);
+    if (els.demoSelect) {
+      els.demoSelect.innerHTML = state.demos
+        .map((d, i) => {
+          const shortName = d.title.split("·")[0].trim();
+          return `<option value="${d.episode_id}">样例 0${i + 1} · ${shortName}</option>`;
+        })
+        .join("");
+      els.demoSelect.onchange = () => {
+        const entry = state.demos.find((d) => d.episode_id === els.demoSelect.value);
         if (entry) loadBuiltInDemo(entry);
-      });
-    });
+      };
+    }
+    if (!state.serverAvailable && state.viewMode === "inspector") {
+      els.demoSwitcher.hidden = false;
+    }
 
     const defaultDemo = state.demos[1] || state.demos[0];
     if (defaultDemo) await loadBuiltInDemo(defaultDemo);
   } catch {
-    els.demoSwitcher.innerHTML = `<span class="muted-hint">请通过本地服务（robocheck serve）或 GitHub Pages 访问</span>`;
+    els.demoSwitcher.hidden = true;
   }
 }
 
@@ -1042,7 +1106,7 @@ async function handleLocalFile(file) {
         : JSON.parse(text);
     state.activeDemoId = null;
     state.sourceMode = "browser";
-    els.demoSwitcher.querySelectorAll(".demo-pill").forEach((b) => b.classList.remove("active"));
+    els.demoSwitcher.hidden = true;
     loadEpisodeObject(ep, null, null);
     showToast(`已只读加载本地文件：${file.name}（${ep.frames.length} 帧）`);
   } catch (err) {
@@ -1292,12 +1356,12 @@ function bindUI() {
   // Inspector tabs
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById(btn.dataset.tab === "report" ? "tabReport" : "tabFence").classList.add("active");
+      activateInspectorTab(btn.dataset.tab || "report");
     });
   });
+
+  // On-demand UMI Robot Arm Simulation controls
+  bindRobotSimControls();
 
   // Live workspace sliders
   const onSlider = () => {
@@ -1406,6 +1470,374 @@ function bindUI() {
   });
 }
 
+async function loadRobotCatalog() {
+  let list = [];
+  if (state.serverAvailable) {
+    try {
+      const r = await fetch("/api/robots");
+      if (r.ok) {
+        const data = await r.json();
+        list = data.robots || [];
+      }
+    } catch { /* fallback below */ }
+  }
+  if (!list.length) {
+    try {
+      const r = await fetch("assets/robots/catalog.json");
+      if (r.ok) {
+        const data = await r.json();
+        list = data.robots || [];
+      }
+    } catch { /* ignore */ }
+  }
+  state.robotSim.catalog = list;
+  renderRobotModelSelect();
+}
+
+function renderRobotModelSelect() {
+  if (!els.robotModelSelect) return;
+  const list = state.robotSim.catalog || [];
+  if (!list.length) {
+    els.robotModelSelect.innerHTML = `<option value="">未找到内置机械臂模型</option>`;
+    return;
+  }
+  els.robotModelSelect.innerHTML = list
+    .map((r) => `<option value="${r.robot_id}">${r.name}</option>`)
+    .join("");
+  if (!list.some((r) => r.robot_id === state.robotSim.robotId)) {
+    state.robotSim.robotId = list[0].robot_id;
+  }
+  els.robotModelSelect.value = state.robotSim.robotId;
+}
+
+function resetRobotSimForNewEpisode() {
+  const rs = state.robotSim;
+  rs.enabled = false;
+  rs.result = null;
+  rs.autoLeftBase = null;
+  rs.autoRightBase = null;
+  rs.autoYawDeg = 0;
+  rs.offsetX = 0;
+  rs.offsetY = 0;
+  rs.offsetZ = 0;
+  rs.yawDeltaDeg = 0;
+  rs.activeGaugeArm = "left";
+  viewer3d.disableRobotSimulation();
+  if (els.chkRobotSimEnable) els.chkRobotSimEnable.checked = false;
+  if (els.robotSimSummary) els.robotSimSummary.hidden = true;
+  if (els.robotSimArmSwitch) els.robotSimArmSwitch.hidden = true;
+  if (els.robotJointBars) els.robotJointBars.hidden = true;
+  if (els.robotBaseSliders) els.robotBaseSliders.hidden = true;
+  if (els.robotSimHint) {
+    els.robotSimHint.textContent =
+      "默认关闭（0 耗时）。开启后加载官方 STL 外壳并按当前 UMI 轨迹求解 6 轴逆解，仅供参考预演，不改变质检结论。";
+  }
+  syncRobotBaseSlidersUI();
+  activateInspectorTab("report");
+}
+
+function syncRobotBaseSlidersUI() {
+  const rs = state.robotSim;
+  if (!els.slSimBx) return;
+  els.slSimBx.value = rs.offsetX;
+  els.slSimBy.value = rs.offsetY;
+  els.slSimBz.value = rs.offsetZ;
+  els.slSimYaw.value = rs.yawDeltaDeg;
+  els.slSimSpacing.value = rs.dualSpacingM;
+  els.valSimBx.textContent = `${rs.offsetX >= 0 ? "+" : ""}${rs.offsetX.toFixed(2)} m`;
+  els.valSimBy.textContent = `${rs.offsetY >= 0 ? "+" : ""}${rs.offsetY.toFixed(2)} m`;
+  els.valSimBz.textContent = `${rs.offsetZ >= 0 ? "+" : ""}${rs.offsetZ.toFixed(2)} m`;
+  els.valSimYaw.textContent = `${rs.yawDeltaDeg >= 0 ? "+" : ""}${rs.yawDeltaDeg.toFixed(0)}°`;
+  els.valSimSpacing.textContent = `${rs.dualSpacingM.toFixed(2)} m`;
+}
+
+function renderRobotSimSummary(sim) {
+  if (!els.robotSimSummary || !sim) return;
+  const isDual = Boolean(sim.is_dual_arm && sim.right);
+  const arm = isDual && state.robotSim.activeGaugeArm === "right" ? sim.right : sim.left;
+  const s = arm?.summary || {};
+  const reachPct = (Number(s.reachable_ratio || 0) * 100).toFixed(1);
+  const reachCls = s.reachable_ratio >= 0.9 ? "ok" : s.reachable_ratio >= 0.7 ? "warn" : "err";
+  const velPct = (Number(s.max_vel_ratio || 0) * 100).toFixed(0);
+  const velCls = s.max_vel_ratio <= 0.85 ? "ok" : s.max_vel_ratio <= 1.0 ? "warn" : "err";
+  const errCls = s.max_pos_err_mm <= 10 ? "ok" : s.max_pos_err_mm <= 25 ? "warn" : "err";
+  const singCls = (s.singular_frames || 0) === 0 ? "ok" : (s.singular_frames || 0) <= 10 ? "warn" : "err";
+
+  els.robotSimSummary.hidden = false;
+  els.robotSimSummary.innerHTML = `
+    <div class="rsim-kpi"><span>末端可达率 (${isDual ? (state.robotSim.activeGaugeArm === "right" ? "右臂" : "左臂") : "单臂"})</span><strong class="${reachCls}">${reachPct}%</strong></div>
+    <div class="rsim-kpi"><span>峰值跟踪误差</span><strong class="${errCls}">${Number(s.max_pos_err_mm || 0).toFixed(1)}mm / ${Number(s.max_rot_err_deg || 0).toFixed(1)}°</strong></div>
+    <div class="rsim-kpi"><span>峰值关节转速比</span><strong class="${velCls}">${velPct}%${s.vel_exceed_frames ? ` (${s.vel_exceed_frames}帧超限)` : ""}</strong></div>
+    <div class="rsim-kpi"><span>奇异点/近限位</span><strong class="${singCls}">奇异 ${s.singular_frames || 0} · 限位 ${s.limit_near_frames || 0}</strong></div>
+  `;
+}
+
+function updateRobotSimVisualAtTime(t) {
+  const rs = state.robotSim;
+  if (!rs.enabled || !rs.result) return;
+  const kfL = interpolateSimFrame(rs.result.left, t);
+  const kfR = rs.result.right ? interpolateSimFrame(rs.result.right, t) : null;
+  viewer3d.updateRobotSimFrame(kfL, kfR);
+
+  if (!els.robotJointBars) return;
+  const activeKf = rs.result.right && rs.activeGaugeArm === "right" ? kfR : kfL;
+  const specs = rs.result.joint_specs || [];
+  if (!activeKf || !specs.length) return;
+
+  els.robotJointBars.hidden = false;
+  els.robotJointBars.innerHTML = specs
+    .map((sp, i) => {
+      const angDeg = ((activeKf.q_rad[i] || 0) * 180) / Math.PI;
+      const limR = activeKf.limit_ratio?.[i] || 0;
+      const limPct = Math.min(100, Math.round(limR * 100));
+      const limCls = limR >= 0.96 ? "err" : limR >= 0.85 ? "warn" : "ok";
+
+      const qdDeg = activeKf.qd_deg_s?.[i] || 0;
+      const velR = activeKf.vel_ratio?.[i] || 0;
+      const velPct = Math.min(100, Math.round(velR * 100));
+      const velCls = velR > 1.0 ? "err" : velR >= 0.8 ? "warn" : "ok";
+
+      return `
+        <div class="rsim-joint-row">
+          <span class="rsim-jname">J${i + 1}</span>
+          <div class="rsim-meter">
+            <div class="rsim-meter-txt"><span>角度</span><span>${angDeg.toFixed(1)}°</span></div>
+            <div class="rsim-bar-track"><div class="rsim-bar-fill ${limCls}" style="width:${limPct}%"></div></div>
+          </div>
+          <div class="rsim-meter">
+            <div class="rsim-meter-txt"><span>转速</span><span>${Math.abs(qdDeg).toFixed(0)}°/s</span></div>
+            <div class="rsim-bar-track"><div class="rsim-bar-fill ${velCls}" style="width:${velPct}%"></div></div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function runRobotSimulation({ useAutoBase = false, focusCamera = false } = {}) {
+  const rs = state.robotSim;
+  if (!rs.enabled || !state.episode || !state.episode.frames?.length) return;
+  const entry = rs.catalog.find((r) => r.robot_id === rs.robotId) || rs.catalog[0];
+  if (!entry || !entry.model) {
+    showToast("未加载到机械臂运动学模型", 3500);
+    return;
+  }
+
+  rs.solving = true;
+  if (els.robotSimHint) {
+    els.robotSimHint.textContent = `⏳ 正在加载 ${entry.name} 官方 STL 并求解轨迹逆解...`;
+  }
+
+  try {
+    const ep = state.episode;
+    const isDual = Boolean(ep.is_dual_arm && ep.secondary_frames?.length >= 2);
+    const worldUp = state.rigConfig.world_up || "z_up";
+    const payload = {
+      robot_id: entry.robot_id,
+      frames: ep.frames.map((f) => ({ t: f.t, pos: f.pos, quat: f.quat, gripper_mm: f.gripper_mm ?? 40 })),
+      secondary_frames: isDual
+        ? ep.secondary_frames.map((f) => ({ t: f.t, pos: f.pos, quat: f.quat, gripper_mm: f.gripper_mm ?? 40 }))
+        : null,
+      world_up: worldUp,
+    };
+
+    if (!useAutoBase && rs.autoLeftBase) {
+      const yawTot = rs.autoYawDeg + rs.yawDeltaDeg;
+      if (isDual && rs.autoRightBase) {
+        const midX = 0.5 * (rs.autoLeftBase[0] + rs.autoRightBase[0]) + rs.offsetX;
+        const midY = 0.5 * (rs.autoLeftBase[1] + rs.autoRightBase[1]) + rs.offsetY;
+        const baseZ = rs.autoLeftBase[2] + rs.offsetZ;
+        const yr = (yawTot * Math.PI) / 180;
+        const lx = -Math.sin(yr), ly = Math.cos(yr);
+        const half = 0.5 * rs.dualSpacingM;
+        payload.left_base_pos = [midX + lx * half, midY + ly * half, baseZ];
+        payload.right_base_pos = [midX - lx * half, midY - ly * half, baseZ];
+        payload.left_base_yaw_deg = yawTot;
+        payload.right_base_yaw_deg = yawTot;
+      } else {
+        payload.left_base_pos = [
+          rs.autoLeftBase[0] + rs.offsetX,
+          rs.autoLeftBase[1] + rs.offsetY,
+          rs.autoLeftBase[2] + rs.offsetZ,
+        ];
+        payload.left_base_yaw_deg = yawTot;
+      }
+    }
+
+    const t0 = performance.now();
+    let simRes;
+    if (state.serverAvailable) {
+      const r = await fetch("/api/robot/simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "逆解计算失败");
+      simRes = data;
+    } else {
+      simRes = simulateEpisodeLocalJS(entry.model, payload);
+    }
+    const elapsedMs = Math.round(performance.now() - t0);
+
+    if (!rs.enabled) return; // user toggled off while solving
+    rs.result = simRes;
+    if (useAutoBase || !rs.autoLeftBase) {
+      rs.autoLeftBase = simRes.left?.base_pos ? simRes.left.base_pos.slice() : [0, 0, 0];
+      rs.autoRightBase = simRes.right?.base_pos ? simRes.right.base_pos.slice() : null;
+      rs.autoYawDeg = simRes.left?.base_yaw_deg ?? 0;
+      rs.offsetX = 0;
+      rs.offsetY = 0;
+      rs.offsetZ = 0;
+      rs.yawDeltaDeg = 0;
+      if (rs.autoRightBase) {
+        const d = Math.hypot(
+          rs.autoLeftBase[0] - rs.autoRightBase[0],
+          rs.autoLeftBase[1] - rs.autoRightBase[1]
+        );
+        rs.dualSpacingM = Math.max(0.3, Math.min(1.2, Math.round(d * 50) / 50));
+      }
+      syncRobotBaseSlidersUI();
+    }
+
+    await viewer3d.enableRobotSimulation(entry.model, simRes, focusCamera);
+
+    if (els.robotSimArmSwitch) els.robotSimArmSwitch.hidden = !isDual;
+    if (els.wrapSimSpacing) els.wrapSimSpacing.hidden = !isDual;
+    if (els.robotBaseSliders) els.robotBaseSliders.hidden = false;
+    if (els.robotSimHint) {
+      els.robotSimHint.textContent =
+        `✅ ${entry.name} 已就绪（逆解耗时 ${elapsedMs}ms · 仅供参考，不修改质检判定；红/黄连杆表示接近限位或超速）`;
+    }
+    renderRobotSimSummary(simRes);
+    updateRobotSimVisualAtTime(state.currentT);
+  } catch (err) {
+    showToast(`机械臂模拟失败：${err.message}`, 4500);
+    if (els.robotSimHint) els.robotSimHint.textContent = `⚠️ 模拟失败：${err.message}`;
+  } finally {
+    rs.solving = false;
+  }
+}
+
+function bindRobotSimControls() {
+  if (!els.chkRobotSimEnable) return;
+  let sliderTimer = null;
+
+  els.chkRobotSimEnable.addEventListener("change", async () => {
+    state.robotSim.enabled = els.chkRobotSimEnable.checked;
+    if (state.robotSim.enabled) {
+      await runRobotSimulation({ useAutoBase: true, focusCamera: true });
+    } else {
+      viewer3d.disableRobotSimulation();
+      if (els.robotSimSummary) els.robotSimSummary.hidden = true;
+      if (els.robotSimArmSwitch) els.robotSimArmSwitch.hidden = true;
+      if (els.robotJointBars) els.robotJointBars.hidden = true;
+      if (els.robotBaseSliders) els.robotBaseSliders.hidden = true;
+      if (els.robotSimHint) {
+        els.robotSimHint.textContent = "已关闭 3D 机械臂模拟（0 额外计算开销）。需要查看时勾选上方开关即可。";
+      }
+    }
+  });
+
+  els.robotModelSelect?.addEventListener("change", async () => {
+    state.robotSim.robotId = els.robotModelSelect.value;
+    if (state.robotSim.enabled) {
+      await runRobotSimulation({ useAutoBase: true, focusCamera: true });
+    }
+  });
+
+  els.btnRobotAutoBase?.addEventListener("click", async () => {
+    if (!state.robotSim.enabled) {
+      state.robotSim.enabled = true;
+      els.chkRobotSimEnable.checked = true;
+    }
+    await runRobotSimulation({ useAutoBase: true, focusCamera: true });
+  });
+
+  els.btnRobotFocus?.addEventListener("click", () => {
+    if (state.robotSim.enabled) viewer3d.focusIncludingRobotSim();
+    else viewer3d.focusOnTrajectory();
+  });
+
+  els.robotSimArmSwitch?.querySelectorAll("[data-sim-arm]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.robotSim.activeGaugeArm = btn.dataset.simArm;
+      els.robotSimArmSwitch.querySelectorAll("[data-sim-arm]").forEach((b) =>
+        b.classList.toggle("active", b.dataset.simArm === state.robotSim.activeGaugeArm)
+      );
+      if (state.robotSim.result) {
+        renderRobotSimSummary(state.robotSim.result);
+        updateRobotSimVisualAtTime(state.currentT);
+      }
+    });
+  });
+
+  const onBaseSliderInput = () => {
+    const rs = state.robotSim;
+    rs.offsetX = Number(els.slSimBx.value);
+    rs.offsetY = Number(els.slSimBy.value);
+    rs.offsetZ = Number(els.slSimBz.value);
+    rs.yawDeltaDeg = Number(els.slSimYaw.value);
+    rs.dualSpacingM = Number(els.slSimSpacing.value);
+    syncRobotBaseSlidersUI();
+    if (!rs.enabled) return;
+    clearTimeout(sliderTimer);
+    sliderTimer = setTimeout(() => {
+      runRobotSimulation({ useAutoBase: false, focusCamera: false });
+    }, 110);
+  };
+
+  [els.slSimBx, els.slSimBy, els.slSimBz, els.slSimYaw, els.slSimSpacing].forEach((sl) =>
+    sl?.addEventListener("input", onBaseSliderInput)
+  );
+
+  els.inputImportUrdf?.addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (!files.length) return;
+    const urdfFile = files.find((f) => f.name.toLowerCase().endsWith(".urdf") || f.name.toLowerCase().endsWith(".xml"));
+    if (!urdfFile) {
+      showToast("请至少选中 1 个 .urdf 文件（可同时多选对应 .stl 网格）", 4000);
+      return;
+    }
+    if (!state.serverAvailable) {
+      showToast("自定义 URDF 导入需要本地后端模式（robocheck app / serve）", 4000);
+      return;
+    }
+    try {
+      showToast(`正在解析并导入 ${urdfFile.name}...`);
+      const urdf_xml = await urdfFile.text();
+      const mesh_files = [];
+      for (const mf of files) {
+        if (mf === urdfFile) continue;
+        if (/\.(stl|obj|glb|gltf)$/i.test(mf.name)) {
+          mesh_files.push({ name: mf.name, content_base64: await fileToBase64(mf) });
+        }
+      }
+      const r = await fetch("/api/robot/import_urdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          urdf_filename: urdfFile.name,
+          urdf_xml,
+          mesh_files,
+        }),
+      });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "URDF 导入失败");
+      state.robotSim.catalog = data.robots || state.robotSim.catalog;
+      state.robotSim.robotId = data.robot.robot_id;
+      renderRobotModelSelect();
+      showToast(`✅ 已导入自定义机械臂：${data.robot.name}（${data.robot.dof} 轴，${mesh_files.length} 个网格）`);
+      state.robotSim.enabled = true;
+      els.chkRobotSimEnable.checked = true;
+      await runRobotSimulation({ useAutoBase: true, focusCamera: true });
+    } catch (err) {
+      showToast(`导入 URDF 失败：${err.message}`, 4500);
+    }
+  });
+}
+
 async function bootstrap() {
   bindUI();
   let health = null;
@@ -1417,6 +1849,7 @@ async function bootstrap() {
   }
   state.serverAvailable = Boolean(health && health.ok);
   await loadPersistedRigConfig();
+  await loadRobotCatalog();
   await batchUI.init(health);
   await initDemos();
   if (health && health.default_root) {
