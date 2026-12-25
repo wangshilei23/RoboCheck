@@ -351,9 +351,9 @@ export class TrajectoryViewer3D {
     const h = Math.max(100, container.clientHeight);
     this.camera = new THREE.PerspectiveCamera(42, w / h, 0.005, 40);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-    this._basePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-    this._lowResActive = false;
-    this.renderer.setPixelRatio(this._basePixelRatio);
+    // Fixed crisp pixel ratio capped at 1.5x -> avoids expensive WebGL framebuffer reallocations
+    // during pointer start/end that cause intermittent drag stalls on Windows ANGLE/D3D11.
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(w, h);
     container.appendChild(this.renderer.domElement);
 
@@ -390,17 +390,13 @@ export class TrajectoryViewer3D {
     this.controls.addEventListener("change", () => this.requestRender());
     this.controls.addEventListener("start", () => {
       this._isInteracting = true;
-      if (this._basePixelRatio > 1.05 && !this._lowResActive) {
-        this._lowResActive = true;
-        this.renderer.setPixelRatio(1);
-      }
       this.requestRender(4);
     });
     this.controls.addEventListener("end", () => {
       this._isInteracting = false;
-      this.requestRender(16);
+      this.requestRender(14);
     });
-    this.renderer.domElement.addEventListener("wheel", () => this.requestRender(18), { passive: true });
+    this.renderer.domElement.addEventListener("wheel", () => this.requestRender(14), { passive: true });
     this.renderer.domElement.addEventListener(
       "pointermove",
       () => {
@@ -736,6 +732,18 @@ export class TrajectoryViewer3D {
     }
   }
 
+  _applyTrajectoryCompactStyle(compact) {
+    this.options.compactTrajectory = Boolean(compact);
+    for (const mat of this.thickLineMaterials) {
+      if (mat.userData?.isWalked) {
+        mat.linewidth = compact ? 2.8 : 3.6;
+      } else {
+        mat.linewidth = compact ? 1.6 : 2.2;
+        mat.opacity = compact ? 0.36 : 0.46;
+      }
+    }
+  }
+
   async enableRobotSimulation(model, simResult, focusCamera = true) {
     if (!model || !simResult) return;
     await this.robotSimViz.loadModel(model, Boolean(simResult.is_dual_arm));
@@ -745,12 +753,10 @@ export class TrajectoryViewer3D {
       simResult.right?.base_pos,
       simResult.right?.base_yaw_deg
     );
-    if (!this.options.compactTrajectory) {
-      this.options.compactTrajectory = true;
-      if (this.episode && this.report) {
-        this.updateData(this.episode, this.report);
-      }
-    }
+    // Keep built-in UMI rig at true 1:1 physical scale so Piper/RM65 STL matches real dimensions
+    this.eeLeft.group.scale.setScalar(1.0);
+    this.eeRight.group.scale.setScalar(1.0);
+    this._applyTrajectoryCompactStyle(true);
     if (focusCamera) {
       this.focusIncludingRobotSim();
     }
@@ -760,12 +766,9 @@ export class TrajectoryViewer3D {
   disableRobotSimulation() {
     const wasEnabled = this.robotSimViz.enabled;
     this.robotSimViz.clear();
-    if (this.options.compactTrajectory) {
-      this.options.compactTrajectory = false;
-      if (this.episode && this.report) {
-        this.updateData(this.episode, this.report);
-      }
-    }
+    this.eeLeft.group.scale.setScalar(this.rigScale);
+    this.eeRight.group.scale.setScalar(this.rigScale);
+    this._applyTrajectoryCompactStyle(false);
     if (wasEnabled) this.requestRender(2);
   }
 
@@ -913,8 +916,9 @@ export class TrajectoryViewer3D {
     const span = Math.max(0.4, size.length());
 
     this.rigScale = Math.max(0.38, Math.min(1.05, span / 1.28));
-    this.eeLeft.group.scale.setScalar(this.rigScale);
-    this.eeRight.group.scale.setScalar(this.rigScale);
+    const activeScale = this.robotSimViz.enabled ? 1.0 : this.rigScale;
+    this.eeLeft.group.scale.setScalar(activeScale);
+    this.eeRight.group.scale.setScalar(activeScale);
 
     // Place floor grid cleanly under the trajectory bounding box
     this.grid.position.set(center.x, box.min.y - 0.06, center.z);
@@ -1040,10 +1044,10 @@ export class TrajectoryViewer3D {
     const resW = Math.max(100, this.container.clientWidth || 800);
     const resH = Math.max(100, this.container.clientHeight || 600);
 
-    const guideWidth = this.options.compactTrajectory ? 1.8 : 2.8;
-    const walkedWidth = this.options.compactTrajectory ? 3.2 : 4.8;
+    const guideWidth = this.options.compactTrajectory ? 1.6 : 2.2;
+    const walkedWidth = this.options.compactTrajectory ? 2.8 : 3.6;
 
-    // 1. Full path guide (bold crisp translucent Line2)
+    // 1. Full path guide (crisp translucent Line2)
     const guideGeo = new LineGeometry();
     guideGeo.setPositions(positions);
     guideGeo.setColors(guideColors);
@@ -1051,10 +1055,11 @@ export class TrajectoryViewer3D {
       vertexColors: true,
       linewidth: guideWidth,
       transparent: true,
-      opacity: this.options.compactTrajectory ? 0.38 : 0.48,
+      opacity: this.options.compactTrajectory ? 0.36 : 0.46,
       depthWrite: false,
       resolution: new THREE.Vector2(resW, resH),
     });
+    guideMat.userData = { isWalked: false };
     this.thickLineMaterials.push(guideMat);
     const guideLine = new Line2(guideGeo, guideMat);
     guideLine.renderOrder = 1;
@@ -1070,6 +1075,7 @@ export class TrajectoryViewer3D {
       linewidth: walkedWidth,
       resolution: new THREE.Vector2(resW, resH),
     });
+    walkedMat.userData = { isWalked: true };
     this.thickLineMaterials.push(walkedMat);
     const walkedLine = new Line2(walkedGeo, walkedMat);
     walkedLine.renderOrder = 2;
@@ -1333,8 +1339,8 @@ export class TrajectoryViewer3D {
 
     const moved =
       changed ||
-      this._prevCamPos.distanceToSquared(this.camera.position) > 1e-10 ||
-      this._prevCamTgt.distanceToSquared(this.controls.target) > 1e-10;
+      this._prevCamPos.distanceToSquared(this.camera.position) > 1e-7 ||
+      this._prevCamTgt.distanceToSquared(this.controls.target) > 1e-7;
 
     if (this._isInteracting) {
       this._rafId = requestAnimationFrame(this._renderFrame);
@@ -1344,10 +1350,6 @@ export class TrajectoryViewer3D {
     } else if (this._dampingTicks > 0) {
       this._dampingTicks -= 1;
       this._rafId = requestAnimationFrame(this._renderFrame);
-    } else if (this._lowResActive) {
-      this._lowResActive = false;
-      this.renderer.setPixelRatio(this._basePixelRatio);
-      this.renderer.render(this.scene, this.camera);
     }
   }
 

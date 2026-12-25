@@ -324,7 +324,7 @@ function estimateAutoBaseJS(frames, worldUp, approxReach) {
   const minZ = Math.min(...pts.map((p) => p[2]));
   const meanZ = pts.reduce((s, p) => s + p[2], 0) / pts.length;
   const yaw = cnt > 0 && Math.hypot(fx, fy) > 0.2 ? Math.atan2(fy, fx) : 0;
-  const standoff = Math.max(0.42, Math.min(0.60, approxReach * 0.72));
+  const standoff = Math.max(0.36, Math.min(0.54, approxReach * 0.68));
   return {
     pos: [
       Math.round((cx - Math.cos(yaw) * standoff) * 10000) / 10000,
@@ -480,8 +480,18 @@ export function simulateEpisodeLocalJS(model, opts) {
     if (dual_spacing_m && dual_spacing_m > 0.15) {
       const mx = 0.5 * (al.pos[0] + ar.pos[0]);
       const my = 0.5 * (al.pos[1] + ar.pos[1]);
-      const yr = (yawAvg * Math.PI) / 180;
-      const lx = -Math.sin(yr), ly = Math.cos(yr);
+      const dx0 = al.pos[0] - ar.pos[0];
+      const dy0 = al.pos[1] - ar.pos[1];
+      const d0 = Math.hypot(dx0, dy0);
+      let lx, ly;
+      if (d0 > 1e-4) {
+        lx = dx0 / d0;
+        ly = dy0 / d0;
+      } else {
+        const yr = (yawAvg * Math.PI) / 180;
+        lx = -Math.sin(yr);
+        ly = Math.cos(yr);
+      }
       const half = 0.5 * dual_spacing_m;
       al.pos = [mx + lx * half, my + ly * half, zAvg];
       ar.pos = [mx - lx * half, my - ly * half, zAvg];

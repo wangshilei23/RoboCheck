@@ -1647,8 +1647,24 @@ async function runRobotSimulation({ useAutoBase = false, focusCamera = false } =
         const midX = 0.5 * (rs.autoLeftBase[0] + rs.autoRightBase[0]) + rs.offsetX;
         const midY = 0.5 * (rs.autoLeftBase[1] + rs.autoRightBase[1]) + rs.offsetY;
         const baseZ = rs.autoLeftBase[2] + rs.offsetZ;
-        const yr = (yawTot * Math.PI) / 180;
-        const lx = -Math.sin(yr), ly = Math.cos(yr);
+        // Always expand/shrink spacing along the TRUE (Right -> Left) hand base vector so
+        // left & right robot arms can NEVER swap sides or cross into an "X".
+        const dx0 = rs.autoLeftBase[0] - rs.autoRightBase[0];
+        const dy0 = rs.autoLeftBase[1] - rs.autoRightBase[1];
+        const d0 = Math.hypot(dx0, dy0);
+        let ux, uy;
+        if (d0 > 1e-4) {
+          ux = dx0 / d0;
+          uy = dy0 / d0;
+        } else {
+          const yr0 = (rs.autoYawDeg * Math.PI) / 180;
+          ux = -Math.sin(yr0);
+          uy = Math.cos(yr0);
+        }
+        const dr = (rs.yawDeltaDeg * Math.PI) / 180;
+        const cosD = Math.cos(dr), sinD = Math.sin(dr);
+        const lx = ux * cosD - uy * sinD;
+        const ly = ux * sinD + uy * cosD;
         const half = 0.5 * rs.dualSpacingM;
         payload.left_base_pos = [midX + lx * half, midY + ly * half, baseZ];
         payload.right_base_pos = [midX - lx * half, midY - ly * half, baseZ];

@@ -6,7 +6,7 @@
       "dof": 6,
       "builtin": true,
       "source": "Official agilexrobotics/piper_ros URDF + STL",
-      "approx_reach_m": 0.764,
+      "approx_reach_m": 0.628,
       "joint_names": [
         "joint1",
         "joint2",
@@ -24,11 +24,11 @@
         "source": "Official agilexrobotics/piper_ros URDF + STL",
         "root_link": "dummy_link",
         "ee_link": "gripper_base",
-        "approx_reach_m": 0.764,
+        "approx_reach_m": 0.628,
         "tcp_offset_xyz": [
           0.0,
           0.0,
-          0.1358
+          0.0
         ],
         "tcp_offset_rpy": [
           0.0,
@@ -1015,7 +1015,7 @@
       "dof": 6,
       "builtin": true,
       "source": "Official RealManRobot/rm_models URDF + STL",
-      "approx_reach_m": 0.69,
+      "approx_reach_m": 0.61,
       "joint_names": [
         "joint_1",
         "joint_2",
@@ -1033,11 +1033,11 @@
         "source": "Official RealManRobot/rm_models URDF + STL",
         "root_link": "base_link",
         "ee_link": "link_6",
-        "approx_reach_m": 0.69,
+        "approx_reach_m": 0.61,
         "tcp_offset_xyz": [
           0.0,
           0.0,
-          0.08
+          0.0
         ],
         "tcp_offset_rpy": [
           0.0,

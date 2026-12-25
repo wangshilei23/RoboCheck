@@ -382,12 +382,9 @@ def parse_urdf_xml(
             continue
         approx_reach += math.sqrt(j["origin_xyz"][0] ** 2 + j["origin_xyz"][1] ** 2 + j["origin_xyz"][2] ** 2)
     if tcp_offset_xyz is None:
-        # If there are prismatic gripper fingers, infer tip Z offset from them
-        if gripper_joints:
-            gz = max(abs(g["origin_xyz"][2]) for g in gripper_joints)
-            tcp_offset_xyz = [0.0, 0.0, round(gz, 5)]
-        else:
-            tcp_offset_xyz = [0.0, 0.0, 0.08]
+        # Align robot wrist flange (z=0) directly with UMI wrist/camera hub (x=0) so the
+        # gripper extends forward in front of the camera instead of poking behind it.
+        tcp_offset_xyz = [0.0, 0.0, 0.0]
     if tcp_offset_rpy is None:
         # Align flange +Z outward with UMI gripper +X forward, flange +Y with UMI +Y jaw axis
         tcp_offset_rpy = [0.0, -math.pi / 2.0, 0.0]
@@ -443,7 +440,7 @@ BUILTIN_ROBOT_SPECS = [
         "dir_name": "agilex_piper",
         "urdf_file": "piper_description.urdf",
         "source": "Official agilexrobotics/piper_ros URDF + STL",
-        "tcp_offset_xyz": [0.0, 0.0, 0.1358],
+        "tcp_offset_xyz": [0.0, 0.0, 0.0],
         "tcp_offset_rpy": [0.0, -math.pi / 2.0, 0.0],
         # Comfortable elbow-up forward-reaching home pose inside Piper's limits
         "home_q_rad": [0.0, 1.35, -1.15, 0.0, 0.45, 0.0],
@@ -454,7 +451,7 @@ BUILTIN_ROBOT_SPECS = [
         "dir_name": "realman_rm65",
         "urdf_file": "RM65-B.urdf",
         "source": "Official RealManRobot/rm_models URDF + STL",
-        "tcp_offset_xyz": [0.0, 0.0, 0.08],
+        "tcp_offset_xyz": [0.0, 0.0, 0.0],
         "tcp_offset_rpy": [0.0, -math.pi / 2.0, 0.0],
         # Comfortable elbow-up forward-reaching home pose inside RM65-B's limits
         "home_q_rad": [0.0, -0.45, -1.15, 0.0, -0.55, 0.0],
@@ -842,7 +839,7 @@ def estimate_auto_base_pose(
     else:
         yaw = 0.0
 
-    standoff = max(0.42, min(0.60, approx_reach_m * 0.72))
+    standoff = max(0.36, min(0.54, approx_reach_m * 0.68))
     bx = cx - math.cos(yaw) * standoff
     by = cy - math.sin(yaw) * standoff
     # Keep robot base safely below lowest hand height so shoulder sits in comfortable zone
@@ -1047,9 +1044,14 @@ def simulate_episode_robots(
         if dual_spacing_m is not None and dual_spacing_m > 0.15:
             mid_x = 0.5 * (auto_l["pos"][0] + auto_r["pos"][0])
             mid_y = 0.5 * (auto_l["pos"][1] + auto_r["pos"][1])
-            yaw_rad = math.radians(yaw_avg)
-            # Left direction in Z-up is (-sin(yaw), cos(yaw))
-            lx, ly = -math.sin(yaw_rad), math.cos(yaw_rad)
+            dx0 = auto_l["pos"][0] - auto_r["pos"][0]
+            dy0 = auto_l["pos"][1] - auto_r["pos"][1]
+            d0 = math.hypot(dx0, dy0)
+            if d0 > 1e-4:
+                lx, ly = dx0 / d0, dy0 / d0
+            else:
+                yaw_rad = math.radians(yaw_avg)
+                lx, ly = -math.sin(yaw_rad), math.cos(yaw_rad)
             half = 0.5 * float(dual_spacing_m)
             auto_l["pos"] = [round(mid_x + lx * half, 4), round(mid_y + ly * half, 4), round(z_avg, 4)]
             auto_r["pos"] = [round(mid_x - lx * half, 4), round(mid_y - ly * half, 4), round(z_avg, 4)]

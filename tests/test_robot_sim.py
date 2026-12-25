@@ -109,6 +109,26 @@ class TestRobotSim(unittest.TestCase):
         self.assertGreater(sim["left"]["summary"]["reachable_ratio"], 0.85)
         self.assertGreater(sim["right"]["summary"]["reachable_ratio"], 0.85)
 
+    def test_dual_spacing_never_swaps_or_crosses_bases(self) -> None:
+        model = self.lib.get_robot("agilex_piper")
+        # Hands facing opposite yaw (-X) so naive (-sin(yaw), cos(yaw)) would invert L/R
+        left_frames = [{"t": i * 0.05, "pos": [1.89, -1.72, -1.35], "quat": [0, 0, 1, 0]} for i in range(15)]
+        right_frames = [{"t": i * 0.05, "pos": [1.72, -1.72, -1.23], "quat": [0, 0, 1, 0]} for i in range(15)]
+        sim_auto = simulate_episode_robots(model, left_frames, right_frames, world_up="y_up")
+        sim_wide = simulate_episode_robots(model, left_frames, right_frames, world_up="y_up", dual_spacing_m=0.80)
+        # Direction vector (L_base - R_base) must keep positive dot product (never flipped!)
+        d_auto = (
+            sim_auto["left"]["base_pos"][0] - sim_auto["right"]["base_pos"][0],
+            sim_auto["left"]["base_pos"][1] - sim_auto["right"]["base_pos"][1],
+        )
+        d_wide = (
+            sim_wide["left"]["base_pos"][0] - sim_wide["right"]["base_pos"][0],
+            sim_wide["left"]["base_pos"][1] - sim_wide["right"]["base_pos"][1],
+        )
+        dot = d_auto[0] * d_wide[0] + d_auto[1] * d_wide[1]
+        self.assertGreater(dot, 0.0, f"Dual bases crossed/flipped! auto={d_auto} wide={d_wide}")
+        self.assertAlmostEqual(math.hypot(*d_wide), 0.80, places=2)
+
     def test_custom_urdf_import_and_path_traversal_guard(self) -> None:
         fake_stl = b"solid empty\nendsolid empty\n"
         entry = self.lib.import_custom_urdf(
